@@ -35,6 +35,6 @@ describe('IDE discovery and transport', () => {
     await connection.send({ type: 'open', surface: 'test' });
     expect(inputs).toEqual([{ type: 'open', surface: 'test' }]);
     connection.disconnect();
-    await expect(connection.send({})).rejects.toThrow('disconnected');
+    await expect(connection.send({})).rejects.toMatchObject({ code: 'HOST_DISCONNECTED' });
   });
 });

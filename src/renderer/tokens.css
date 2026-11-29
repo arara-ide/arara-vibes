@@ -1,16 +1,16 @@
 :root {
-  color-scheme: dark;
-  --vscode-editor-background: #1b1d21;
-  --vscode-editor-foreground: #d4d8df;
+  color-scheme: light dark;
+  --vscode-editor-background: light-dark(#f8f8f8, #1b1d21);
+  --vscode-editor-foreground: light-dark(#242424, #d4d8df);
   --vscode-foreground: var(--vscode-editor-foreground);
-  --vscode-descriptionForeground: #969da8;
-  --vscode-widget-border: #343940;
-  --vscode-toolbar-hoverBackground: #2b3038;
-  --vscode-focusBorder: #6b9bd1;
-  --vscode-button-background: #365c85;
-  --vscode-button-foreground: #f2f4f7;
-  --vscode-button-hoverBackground: #416d9a;
-  --vscode-errorForeground: #e99c99;
+  --vscode-descriptionForeground: light-dark(#51565e, #969da8);
+  --vscode-widget-border: light-dark(#b9bec4, #343940);
+  --vscode-toolbar-hoverBackground: light-dark(#e3e6e9, #2b3038);
+  --vscode-focusBorder: light-dark(#005fb8, #6b9bd1);
+  --vscode-button-background: light-dark(#005fb8, #365c85);
+  --vscode-button-foreground: light-dark(white, #f2f4f7);
+  --vscode-button-hoverBackground: light-dark(#004d96, #416d9a);
+  --vscode-errorForeground: light-dark(#a12622, #e99c99);
   --vscode-font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --vscode-font-size: 13px;
   --space-1: 4px;
@@ -31,8 +31,27 @@
   --dur-fast: 160ms;
   --dur-base: 200ms;
   --ease-out: cubic-bezier(.23,1,.32,1);
+  --titlebar-start-padding: 10px;
+  --tab-min-width: 72px;
+  --tab-menu-width: 240px;
+  --tab-height: 30px;
+  --tab-close-size: 22px;
+  --tab-close-glyph: 10px;
+  --tab-close-pad: 6px;
+  --tab-radius: 14px;
+  --tab-action-gap: 6px;
+  --window-radius: 18px;
+  --tab-drop-width: 2px;
+  --tab-drag-opacity: .35;
+  --history-width: 320px;
+  --update-description-width: 9rem;
+  --update-code-gutter: calc(var(--space-8) + var(--space-2));
+  --screen-background: var(--vscode-editor-background);
+  --vibes-glass-background: light-dark(rgb(255 255 255 / 90%), transparent);
+  --vibes-unfocused-glass-background: light-dark(rgb(255 255 255 / 96%), rgb(0 0 0 / 60%));
+  --vibes-glass-tab-background: light-dark(rgb(0 0 0 / 8%), rgb(255 255 255 / 8%));
+  --vibes-menu-background: light-dark(rgb(255 255 255 / 94%), rgb(0 0 0 / 70%));
+  --vibes-menu-hover: light-dark(rgb(0 0 0 / 10%), rgb(64 68 76 / 60%));
 }
-:root { --tab-min-width: 72px; --tab-max-width: 200px; --tab-menu-width: 240px; }
-:root { --tab-height: 30px; --tab-close-size: 22px; --tab-close-glyph: 10px; --tab-close-pad: 6px; --tab-radius: 14px; --window-radius: 18px; }
-:root { --tab-drop-width: 2px; --tab-drag-opacity: .35; }
-:root { --screen-background: var(--vscode-editor-background); --vibes-screen-background: rgb(0 0 0 / 70%); }
+:root[data-color-scheme="light"] { color-scheme: light; }
+:root[data-color-scheme="dark"] { color-scheme: dark; }

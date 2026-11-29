@@ -63,7 +63,8 @@ try {
   while (!page && Date.now() < deadline) { page = browser.contexts().flatMap(context => context.pages()).find(item => item.url().startsWith('http://127.0.0.1')); if (!page) await sleep(100); }
   assert.ok(page, 'Arara Vibes shell page did not open');
   await until(page, () => document.documentElement.dataset.screen === 'recover', 'Missing Arara Code did not show the recovery screen');
-  assert.deepEqual(await page.evaluate(() => ({ background: getComputedStyle(document.getElementById('recover')).backgroundColor, focused: document.activeElement?.id, text: [...document.getElementById('recover').querySelectorAll('h1, p')].map(node => node.textContent) })), { background: 'rgba(0, 0, 0, 0.7)', focused: 'retry', text: ['Arara did not start'] });
+  const recoveryBackground = await page.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches) ? 'rgba(0, 0, 0, 0.7)' : 'rgba(255, 255, 255, 0.94)';
+  assert.deepEqual(await page.evaluate(() => ({ background: getComputedStyle(document.getElementById('recover')).backgroundColor, focused: document.activeElement?.id, text: [...document.getElementById('recover').querySelectorAll('h1, p')].map(node => node.textContent) })), { background: recoveryBackground, focused: 'retry', text: ['Arara did not start'] });
   await record(page);
   await page.evaluate(() => document.getElementById('retry').click());
   await until(page, () => window.vibesFrames.some(frame => !frame.visible.length), 'Try again did not fade the recovery screen out');

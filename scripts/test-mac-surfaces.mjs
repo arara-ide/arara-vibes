@@ -14,7 +14,7 @@ const theme = { '--vscode-editor-background': '#1b1d21', '--vscode-editorWidget-
 const browser = await chromium.launch({ headless: true });
 try {
   for (const platform of ['MacIntel', 'Win32', 'Linux x86_64']) {
-    const context = await browser.newContext();
+    const context = await browser.newContext({ colorScheme: 'dark' });
     await context.addInitScript(value => Object.defineProperty(navigator, 'platform', { value }), platform);
     const page = await context.newPage(); await page.goto('about:blank'); await page.addScriptTag({ content: result.outputFiles[0].text });
     const document = await page.evaluate(({ html, theme, mac }) => VibesDocument.chatDocument(html, 'fixture', theme, null, mac), { html, theme, mac: platform === 'MacIntel' });
@@ -34,7 +34,13 @@ try {
     await page.setContent(`<html data-mac="${platform === 'MacIntel'}"><head><style>${readFileSync(resolve(root, 'src/renderer/tokens.css'), 'utf8')}${readFileSync(resolve(root, 'src/renderer/shell.css'), 'utf8')}</style></head><body><div id="stage">${['loading', 'recover', 'onboarding', 'update', 'signin'].map(id => `<section id="${id}" class="screen"></section>`).join('')}</div></body></html>`);
     for (const id of ['recover', 'onboarding', 'update', 'signin']) assert.equal(await page.locator(`#${id}`).evaluate(node => getComputedStyle(node).backgroundColor), platform === 'MacIntel' ? 'rgba(0, 0, 0, 0.7)' : 'rgb(27, 29, 33)', `${platform}: #${id}`);
     assert.equal(await page.locator('#loading').evaluate(node => getComputedStyle(node).backgroundColor), platform === 'MacIntel' ? 'rgba(0, 0, 0, 0)' : 'rgb(27, 29, 33)', `${platform}: #loading`);
+    await page.emulateMedia({ colorScheme: 'light' });
+    for (const id of ['recover', 'onboarding', 'update', 'signin']) {
+      assert.equal(await page.locator(`#${id}`).evaluate(node => getComputedStyle(node).backgroundColor), platform === 'MacIntel' ? 'rgba(255, 255, 255, 0.94)' : 'rgb(248, 248, 248)', `${platform}: light #${id}`);
+    }
+    await page.evaluate(() => { document.documentElement.dataset.colorScheme = 'dark'; });
+    assert.equal(await page.locator('#recover').evaluate(node => getComputedStyle(node).backgroundColor), platform === 'MacIntel' ? 'rgba(0, 0, 0, 0.7)' : 'rgb(27, 29, 33)', `${platform}: dark host overrides light system`);
     await context.close();
   }
-  console.log('PASS: original chat/settings surfaces use dark Mac backgrounds; Mac recovery, onboarding, update and sign-in screens share the modal background; Windows/Linux theme backgrounds and primary button color are preserved');
+  console.log('PASS: original chat/settings surfaces, light and dark Mac overlays, Windows/Linux backgrounds and the host scheme override');
 } finally { await browser.close(); }

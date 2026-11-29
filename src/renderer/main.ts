@@ -1,4 +1,4 @@
-import { requestAction } from './action';
+import { ActionError, actionErrorMessage, requestAction } from './action';
 import type { ShellBridge } from '../transport';
 import type { UpdatesState } from '../main/updates';
 import { renderUpdates, updatesCurrent } from './updates';
@@ -6,14 +6,17 @@ import { Loading } from './loading';
 import { t, setLocale } from '../i18n';
 import { chatDocument } from './document';
 import type { HostInfo } from '../host/connection';
-import { tabLabel, initialSurface, needsSelection, moveTab, type Surface } from './tabs';
+import { tabLabel, initialSurface, needsSelection, moveTab, tabAfterClose, tabNavigationIndex, type Surface } from './tabs';
 import { insideDragViewport, tabDropDestination, tabDragVelocity, tabDragScroll, type DragPoint } from './tabDrag';
 import { ScreenSwitcher, visibleScreen, type Screen } from './screens';
+import { colorScheme, editorBackground, themeColors } from './theme';
+import { icon } from './icons';
 
 const element = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const motionDuration = () => document.documentElement.dataset.motion === 'off' ? 0 : parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--dur-base')) || 0;
 const pause = (ms: number) => new Promise(done => setTimeout(done, ms));
-const autofocus: Partial<Record<Screen, string>> = { recover: 'retry', onboarding: 'onboarding-continue' };
+const tabLoadingText = 'Loading tab…';
+const autofocus: Partial<Record<Screen, string>> = { recover: 'retry', onboarding: 'onboarding-continue', update: 'update-title' };
 const screens = new ScreenSwitcher(({ target, shown }) => {
   const root = document.documentElement;
   root.dataset.screenTarget = target; root.dataset.screen = shown ?? '';
@@ -23,12 +26,18 @@ const screens = new ScreenSwitcher(({ target, shown }) => {
 const presentScreen = () => screens.show(visibleScreen({ loading: element('loading').dataset.off !== 'true', update: !element('update').hidden, onboarding: !element('onboarding').hidden, recover: !element('recover').hidden, signin: !element('signin').hidden }));
 new MutationObserver(presentScreen).observe(element('stage'), { subtree: true, attributes: true, attributeFilter: ['hidden', 'data-off'] });
 presentScreen();
-interface View { frame: HTMLIFrameElement; token: string; epoch: number; ready: boolean; pending: unknown[]; state?: unknown }
+interface TabRequest { id: string; message: Record<string, unknown> }
+interface View {
+  id: string; panel: HTMLElement; frame: HTMLIFrameElement; overlay: HTMLElement; status: HTMLElement; retry: HTMLButtonElement; loading: Loading;
+  request?: TabRequest; restoreFocus: boolean; token: string; epoch: number; ready: boolean; pending: unknown[]; state?: unknown;
+}
 const views = new Map<string, View>();
 let surfaces: Surface[] = [];
 let hosts: HostInfo[] = [];
 let selected = '';
 let activeHost: HostInfo | undefined;
+let appliedTheme: Record<string, string> | undefined;
+let appliedThemeColors: string[] = [];
 let connected = false;
 let discovering = false;
 let hostRequested = false;
@@ -103,36 +112,84 @@ function localize(locale: string) {
   setLocale(locale); document.documentElement.lang = locale;
   document.querySelectorAll<HTMLElement>('[data-text]').forEach(node => { node.textContent = t(node.dataset.text!); });
   document.querySelectorAll<HTMLElement>('[data-label]').forEach(node => { node.title = t(node.dataset.label!); node.setAttribute('aria-label', t(node.dataset.label!)); });
+  announceTabLoading();
 }
 function feedback(text = '', error = false) {
   const node = element('feedback'); node.textContent = text; node.hidden = !text; node.dataset.error = String(error);
 }
-const loadingIndicator = new Loading(loading => { element('loading').dataset.off = String(!loading); }, () => feedback(t('The conversation did not load. Try again.'), true));
+function preserveFocus(container: HTMLElement, render: () => void, fallback?: () => HTMLElement | null) {
+  const focused = container.contains(document.activeElement) ? document.activeElement?.id : undefined;
+  render();
+  if (!focused || document.activeElement?.id === focused) return;
+  const replacement = document.getElementById(focused);
+  (replacement?.matches(':enabled:not([hidden])') ? replacement : fallback?.())?.focus({ preventScroll: true });
+}
+const loadingIndicator = new Loading(loading => { element('loading').dataset.off = String(!loading); }, () => recover());
 function busy(loading: boolean) {
+  const splash = element('loading');
+  if (loading) delete splash.dataset.splashOnly;
+  if (splash.dataset.splashOnly === 'true') return;
   loadingIndicator.set(loading && !!element('update').hidden);
 }
 function reset() {
-  for (const view of views.values()) view.frame.remove();
-  views.clear(); surfaces = []; revealedSelection = '';
+  for (const id of views.keys()) removeView(id);
+  surfaces = []; revealedSelection = '';
   if (dragged) endDrag();
   element<HTMLButtonElement>('history').disabled = true;
+  closeHistory();
   element('conversation-actions').hidden = true;
-  element<HTMLDetailsElement>('conversation-actions').open = false;
+  closePicker('conversation-actions');
+  closePicker('tab-picker');
   connected = false; selected = ''; busy(false);
-  element('signin').hidden = true; element('history-panel').hidden = true; element('tab-strip').hidden = true;
+  announceTabLoading();
+  element('signin').hidden = true; element('tab-bar').hidden = true;
+}
+function applyHostTheme(theme: HostInfo['theme']) {
+  if (appliedTheme && Object.keys(appliedTheme).length === Object.keys(theme).length
+    && Object.entries(appliedTheme).every(([key, value]) => theme[key] === value)) return;
+  appliedTheme = theme;
+  const root = document.documentElement;
+  for (const key of appliedThemeColors) root.style.removeProperty(key);
+  const colors = themeColors(theme, color => CSS.supports('color', color));
+  appliedThemeColors = colors.map(([key, color]) => { root.style.setProperty(key, color); return key; });
+  const background = colors.find(([key]) => key === editorBackground)?.[1];
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 1;
+  const sample = background ? canvas.getContext('2d') : null;
+  if (sample && background) {
+    sample.fillStyle = background;
+    sample.fillRect(0, 0, 1, 1);
+  }
+  const scheme = colorScheme(sample?.getImageData(0, 0, 1, 1).data);
+  if (scheme) root.dataset.colorScheme = scheme; else delete root.dataset.colorScheme;
 }
 async function connect(id: string) {
   reset(); element('recover').hidden = true; activeHost = hosts.find(host => host.id === id);
-  if (!activeHost?.allowed) return;
-  feedback(); busy(true); localize(activeHost.locale);
-  for (const [key, value] of Object.entries(activeHost.theme)) if (/^--vscode-[\w-]+$/.test(key) && /^#[a-fA-F0-9]{3,8}$/.test(value)) document.documentElement.style.setProperty(key, value);
-  await action('connect', { id }); connected = true;
-  if (activeHost.signedIn === false) { busy(false); element('signin').hidden = false; }
+  const host = activeHost;
+  if (!host?.allowed) return;
+  feedback(); busy(true); localize(host.locale);
+  applyHostTheme(host.theme);
+  await action('connect', { id });
+  if (activeHost !== host || !element('recover').hidden) return;
+  connected = true;
+  if (host.signedIn === false) { busy(false); element('signin').hidden = false; }
 }
 let startedAt = 0;
 let onboarded = false;
-function recover() {
-  reset(); feedback(); element('loading').dataset.off = 'true'; element('recover').hidden = false;
+const recoveryDetails = document.createElement('p');
+recoveryDetails.id = 'recovery-details';
+function recover(error?: ActionError) {
+  reset(); feedback(); loadingIndicator.dispose();
+  const splash = element('loading');
+  delete splash.dataset.splashOnly; splash.dataset.off = 'true';
+  recoveryDetails.textContent = error && error.code !== 'HOST_START_FAILED' ? actionErrorMessage(error.code) : '';
+  const retry = element('retry');
+  if (recoveryDetails.textContent) {
+    retry.before(recoveryDetails); retry.setAttribute('aria-describedby', recoveryDetails.id);
+  } else {
+    recoveryDetails.remove(); retry.removeAttribute('aria-describedby');
+  }
+  element('recover').hidden = false;
 }
 interface VibesPreferences { language: string; animations: boolean; splash: boolean; closeAction: string; shortcut: string; launchAtLogin: boolean; showInBar: boolean; onboarded: boolean }
 let currentPreferences: VibesPreferences | undefined;
@@ -154,12 +211,12 @@ async function onboarding() {
   const button = element<HTMLButtonElement>('onboarding-continue');
   await new Promise<void>(done => {
     button.onclick = async () => {
-      button.disabled = true;
+      button.disabled = true; button.setAttribute('aria-busy', 'true');
       try {
         applyPreferences(await action('preferences', { preferences: { launchAtLogin: element<HTMLInputElement>('onboarding-login').checked, showInBar: element<HTMLInputElement>('onboarding-bar').checked, onboarded: true } }) as VibesPreferences);
         feedback(); screen.hidden = true; element('loading').dataset.off = 'false'; done();
-      } catch { feedback(t('Could not complete the action. Try again.'), true); }
-      finally { button.disabled = false; }
+      } catch (error) { feedback(error instanceof ActionError ? error.message : actionErrorMessage(), true); }
+      finally { button.disabled = false; button.removeAttribute('aria-busy'); }
     };
   });
 }
@@ -172,15 +229,20 @@ async function discover() {
     hosts = await action('discover') as HostInfo[];
     if (connected && activeHost) {
       const current = hosts.find(host => host.id === activeHost!.id);
+      if (current?.allowed) applyHostTheme(current.theme);
       if (current?.signedIn && !element('signin').hidden) {
-        activeHost = current; element('signin').hidden = true; element('tab-strip').hidden = false;
+        activeHost = current; element('signin').hidden = true; element('tab-bar').hidden = false;
         const first = initialSurface(surfaces, selected || localStorage.getItem('vibes.surface'))?.id;
-        for (const surface of surfaces) void loadSurface(surface.id, surface.id === first).catch(fail);
+        for (const surface of surfaces) loadSurface(surface.id);
+        if (first) activate(first);
       }
       if (current?.signedIn === false && element('signin').hidden) {
         activeHost = current;
-        for (const view of views.values()) { view.frame.hidden = true; view.frame.removeAttribute('src'); }
-        element('signin').hidden = false; element('tab-strip').hidden = true;
+        for (const view of views.values()) {
+          showView(view, false); finishTabLoad(view); view.ready = false; view.token = ''; view.frame.removeAttribute('src');
+        }
+        closeHistory();
+        element('signin').hidden = false; element('tab-bar').hidden = true;
       }
       return;
     }
@@ -190,28 +252,88 @@ async function discover() {
     else if (Date.now() - startedAt > 45000) recover();
   } finally { discovering = false; }
 }
-function activate(id: string) {
-  if (!surfaces.some(surface => surface.id === id)) return;
-  selected = id; localStorage.setItem('vibes.surface', id);
-  for (const [key, view] of views) { view.frame.hidden = key !== id; view.frame.id = key === id ? 'chat' : ''; }
-  element('history-panel').hidden = true;
-  element<HTMLDetailsElement>('conversation-actions').open = false;
-  const chat = surfaces.find(surface => surface.id === id)?.kind === 'ai';
-  element<HTMLButtonElement>('history').disabled = !chat;
-  updateConversationActions();
-  busy(!views.get(id)?.ready && ![...views.values()].some(view => view.ready)); renderTabs();
+function showView(view: View, visible: boolean) {
+  view.panel.hidden = view.frame.hidden = !visible;
+  view.frame.id = visible ? 'chat' : '';
 }
-function loadSurface(id: string, focus = true) {
+function announceTabLoading() {
+  const status = element('tab-status');
+  const message = views.get(selected)?.panel.getAttribute('aria-busy') === 'true' ? t(tabLoadingText) : '';
+  if (status.textContent !== message) status.textContent = message;
+}
+
+function showTabLoading(view: View, loading: boolean) {
+  view.panel.setAttribute('aria-busy', String(loading));
+  view.overlay.hidden = !loading;
+  view.overlay.toggleAttribute('data-loading', loading);
+  view.status.textContent = loading ? t(tabLoadingText) : '';
+  if (loading) view.status.dataset.text = tabLoadingText; else delete view.status.dataset.text;
+  view.status.removeAttribute('role');
+  view.retry.hidden = true;
+  view.retry.onclick = null;
+  announceTabLoading();
+}
+
+function finishTabLoad(view: View) {
+  view.request = undefined;
+  view.loading.set(false);
+}
+
+function failTabLoad(view: View, message: string) {
+  const retry = view.request?.message ?? { type: 'open', surface: view.id };
+  finishTabLoad(view);
+  view.overlay.hidden = false;
+  view.status.setAttribute('role', 'alert'); view.status.textContent = message;
+  view.retry.hidden = false;
+  view.retry.onclick = () => {
+    if (document.activeElement === view.retry) tabButton(view.id)?.focus({ preventScroll: true });
+    requestTab(view, retry);
+  };
+}
+
+function requestTab(view: View, message: Record<string, unknown>) {
+  const request = { id: crypto.randomUUID(), message };
+  view.request = request;
+  view.loading.set(true);
+  void send({ ...message, requestId: request.id }).catch(error => {
+    if (view.request === request) failTabLoad(view, error instanceof ActionError ? error.message : actionErrorMessage());
+  });
+}
+
+function activate(id: string) {
+  const surface = surfaces.find(surface => surface.id === id);
+  if (!surface) return;
+  const changed = id !== selected;
+  const closingFocusedView = changed && closingTabs.has(selected) && document.activeElement === views.get(selected)?.frame;
+  selected = id; localStorage.setItem('vibes.surface', id);
+  for (const [key, view] of views) showView(view, key === id);
+  if (changed) {
+    closeHistory();
+    closePicker('conversation-actions');
+  }
+  element<HTMLButtonElement>('history').disabled = surface.kind !== 'ai';
+  updateConversationActions();
+  busy(false); announceTabLoading(); renderTabs();
+  if (closingFocusedView) tabButton(id)?.focus();
+}
+function loadSurface(id: string) {
   if (!views.has(id)) {
+    const panel = document.createElement('section');
+    panel.className = 'surface-panel'; panel.role = 'tabpanel'; panel.hidden = true;
+    panel.id = tabPanelId(id);
+    panel.setAttribute('aria-labelledby', tabButtonId(id));
     const frame = document.createElement('iframe');
     frame.className = 'surface-frame'; frame.title = tabLabel(surfaces.find(surface => surface.id === id)!);
     frame.setAttribute('sandbox', 'allow-scripts allow-downloads'); frame.hidden = true;
-    element('stage').prepend(frame);
-    views.set(id, { frame, token: '', epoch: 0, ready: false, pending: [] });
+    const overlay = document.createElement('div'); overlay.className = 'tab-overlay'; overlay.hidden = true;
+    const status = document.createElement('p');
+    const retry = document.createElement('button'); retry.className = 'primary'; retry.hidden = true; retry.dataset.text = 'Try again'; retry.textContent = t('Try again');
+    overlay.append(status, retry); panel.append(frame, overlay); element('surfaces').append(panel);
+    const view: View = { id, panel, frame, overlay, status, retry, token: '', epoch: 0, restoreFocus: false, ready: false, pending: [],
+      loading: new Loading(loading => showTabLoading(view, loading), () => failTabLoad(view, t('The conversation did not load. Try again.')), 0) };
+    views.set(id, view);
   }
-  views.get(id)!.ready = false;
-  if (focus) activate(id);
-  return send({ type: 'open', surface: id });
+  requestTab(views.get(id)!, { type: 'open', surface: id });
 }
 
 function updateConversationActions() {
@@ -219,30 +341,52 @@ function updateConversationActions() {
   element('conversation-actions').hidden = !surface?.actions?.includes('scheduleQueue');
   refreshScheduleQueue();
 }
-function icon(name: string) {
-  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); svg.setAttribute('aria-hidden', 'true');
-  const use = document.createElementNS(svg.namespaceURI, 'use'); use.setAttribute('href', `icons.svg#${name}`); svg.append(use); return svg;
-}
 const closingTabs = new Set<string>();
+const tabButtonId = (id: string) => `tab-${encodeURIComponent(id)}`;
+const tabPanelId = (id: string) => `panel-${encodeURIComponent(id)}`;
+const tabButton = (id: string) => document.getElementById(tabButtonId(id));
+let drawnTabs = '';
 async function closeTab(id: string) {
-  if (closingTabs.has(id) || surfaces.length - closingTabs.size <= 1 || surfaces.find(surface => surface.id === id)?.running) return;
+  const surface = surfaces.find(surface => surface.id === id);
+  if (!surface || closingTabs.has(id) || surfaces.length - closingTabs.size <= 1 || surface.running) return;
+  const neighbor = tabAfterClose(surfaces, id)?.id ?? null;
   closingTabs.add(id);
   try {
     await send({ type: 'close', surface: id }); await send({ type: 'removeTab', surface: id });
-    document.getElementById(`tab-${id}`)?.parentElement?.classList.add('closing'); await new Promise(done => setTimeout(done, 160)); seenTabs.delete(id);
-    views.get(id)?.frame.remove(); views.delete(id);
+    tabButton(id)?.parentElement?.classList.add('closing'); await pause(160); seenTabs.delete(id);
     surfaces = surfaces.filter(surface => surface.id !== id);
-    if (selected === id) { selected = ''; if (surfaces[0]) activate(surfaces[0].id); else { element<HTMLDetailsElement>('tab-picker').open = true; busy(false); } }
+    if (selected === id) {
+      const next = initialSurface(surfaces, neighbor);
+      if (next) activate(next.id);
+      else { selected = ''; element<HTMLDetailsElement>('tab-picker').open = true; busy(false); }
+    }
+    removeView(id);
     renderTabs();
   } finally {
     closingTabs.delete(id);
   }
 }
+function removeView(id: string) {
+  const view = views.get(id);
+  if (!view) return;
+  view.request = undefined; view.loading.dispose(); view.panel.remove(); views.delete(id);
+}
+function setTabStop(id: string) {
+  element('tabs').querySelectorAll<HTMLElement>('[role="tab"]').forEach(tab => { tab.tabIndex = tab.id === id ? 0 : -1; });
+}
+element('tabs').addEventListener('focusout', event => {
+  if (!(event.relatedTarget instanceof HTMLElement && event.relatedTarget.matches('#tabs [role="tab"]'))) setTabStop(tabButtonId(selected));
+});
 function renderTabs() {
   if (dragged) return;
   if (needsSelection(surfaces, selected, !element('signin').hidden)) { activate(initialSurface(surfaces, localStorage.getItem('vibes.surface'))!.id); return; }
-  element('tabs').replaceChildren(...surfaces.map((surface, index) => {
-    const item = document.createElement('div'); item.className = 'browser-tab'; item.onclick = event => { if (!(event.target as Element).closest('.tab-close')) activate(surface.id); }; item.dataset.active = String(surface.id === selected); if (!seenTabs.has(surface.id)) { seenTabs.add(surface.id); item.classList.add('entering'); }
+  const signature = JSON.stringify([document.documentElement.lang, selected, surfaces.map(surface => [surface.id, tabLabel(surface), !!surface.running])]);
+  if (signature === drawnTabs) return;
+  drawnTabs = signature;
+  element('tab-list').setAttribute('aria-owns', surfaces.map(surface => tabButtonId(surface.id)).join(' '));
+  const strip = element('tabs');
+  preserveFocus(strip, () => strip.replaceChildren(...surfaces.map((surface, index) => {
+    const item = document.createElement('div'); item.className = 'browser-tab'; item.onclick = event => { if (!(event.target as Element).closest('button')) activate(surface.id); }; item.dataset.active = String(surface.id === selected); if (!seenTabs.has(surface.id)) { seenTabs.add(surface.id); item.classList.add('entering'); }
     item.dataset.surface = surface.id; item.draggable = surfaces.length > 1;
     item.ondragstart = event => {
       if (surfaces.length < 2 || !event.dataTransfer || (event.target as Element).closest('.tab-close')) { event.preventDefault(); return; }
@@ -250,26 +394,30 @@ function renderTabs() {
       element('tab-strip').style.overflowX = 'hidden';
       dragPreview = item.cloneNode(true) as HTMLElement; dragPreview.classList.add('tab-drag-preview'); dragPreview.classList.remove('entering'); document.body.append(dragPreview);
       dragPreview.inert = true; dragPreview.setAttribute('aria-hidden', 'true');
+      dragPreview.querySelectorAll('[id]').forEach(child => child.removeAttribute('id'));
       event.dataTransfer.setDragImage(dragPreview, event.offsetX, event.offsetY);
       requestAnimationFrame(() => { if (dragged === surface.id) item.classList.add('tab-drag-source'); });
     };
     item.ondragend = endDrag;
-    const button = document.createElement('button'); button.className = 'tab-title'; button.role = 'tab'; button.id = `tab-${surface.id}`;
+    const button = document.createElement('button'); button.type = 'button'; button.className = 'tab-title'; button.role = 'tab'; button.id = tabButtonId(surface.id);
+    button.setAttribute('aria-controls', tabPanelId(surface.id));
     button.setAttribute('aria-selected', String(surface.id === selected)); button.tabIndex = surface.id === selected ? 0 : -1;
-    button.textContent = tabLabel(surface); button.title = button.textContent; button.onclick = () => activate(surface.id);
+    button.textContent = tabLabel(surface); button.title = button.textContent; button.onclick = () => activate(surface.id); button.onfocus = () => setTabStop(button.id);
     button.onkeydown = event => {
       if (event.altKey && event.shiftKey && ['ArrowLeft', 'ArrowRight'].includes(event.key) && surfaces.length > 1) {
         event.preventDefault(); const target = event.key === 'ArrowLeft' ? surfaces[Math.max(0, index - 1)]?.id : surfaces[index + 2]?.id;
-        void reorder(surface.id, target).then(() => document.getElementById(`tab-${surface.id}`)?.focus()).catch(fail); return;
+        void reorder(surface.id, target).catch(fail); return;
       }
-      const next = event.key === 'ArrowRight' ? (index + 1) % surfaces.length : event.key === 'ArrowLeft' ? (index + surfaces.length - 1) % surfaces.length : event.key === 'Home' ? 0 : event.key === 'End' ? surfaces.length - 1 : -1;
-      if (next >= 0) { event.preventDefault(); activate(surfaces[next].id); document.getElementById(`tab-${surfaces[next].id}`)?.focus(); }
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      if (event.key === 'Delete') { event.preventDefault(); void closeTab(surface.id).catch(fail); return; }
+      const next = tabNavigationIndex(event.key, index, surfaces.length);
+      if (next >= 0) { event.preventDefault(); tabButton(surfaces[next].id)?.focus(); }
     };
-    const close = document.createElement('button'); close.className = 'icon-btn tab-close'; close.append(icon('close'));
+    const close = document.createElement('button'); close.id = `close-${button.id}`; close.className = 'icon-btn tab-close'; close.append(icon('close'));
     close.title = t('Close tab'); close.setAttribute('aria-label', t('Close {0}', tabLabel(surface))); close.disabled = !!surface.running;
     close.hidden = surfaces.length <= 1; close.onclick = () => { void closeTab(surface.id).catch(fail); };
     item.append(button, close); return item;
-  }));
+  })), () => tabButton(selected));
   if (selected !== revealedSelection) {
     element('tabs').querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     revealedSelection = selected;
@@ -306,16 +454,48 @@ function optionIcon(entry: { id: string; icon?: string }) {
 }
 function renderOptions(platforms: { id: string; label: string; icon?: string }[]) {
   const entries = [...platforms, { id: 'browser', label: t('Browser') }, { id: 'sharing', label: t('Invite to share limits') }, { id: 'settings', label: t('Settings') }];
-  element('platform-options').replaceChildren(...entries.map(entry => {
-    const button = document.createElement('button'); button.className = 'model-option'; button.dataset.platform = entry.id; button.role = 'menuitem';
+  const options = element('platform-options');
+  preserveFocus(options, () => options.replaceChildren(...entries.map(entry => {
+    const button = document.createElement('button'); button.className = 'model-option'; button.dataset.platform = entry.id; button.id = `platform-${encodeURIComponent(entry.id)}`;
     const label = document.createElement('span'); label.textContent = entry.label; button.append(optionIcon(entry), label);
     button.onclick = async () => {
-      button.disabled = true;
-      try { await send({ type: 'createTab', platform: entry.id }); element<HTMLDetailsElement>('tab-picker').open = false; }
-      catch (error) { fail(error); } finally { button.disabled = false; }
+      button.disabled = true; button.setAttribute('aria-busy', 'true');
+      try { await send({ type: 'createTab', platform: entry.id }); closePicker('tab-picker', true); }
+      catch (error) { fail(error); } finally { button.disabled = false; button.removeAttribute('aria-busy'); }
     };
-    return button;
+    const item = document.createElement('li'); item.append(button); return item;
+  })), () => element('tab-picker').querySelector('summary'));
+}
+let historyRequested = false;
+function closeHistory(restoreFocus = false) {
+  historyRequested = false;
+  const panel = element('history-panel');
+  if (panel.hidden) return;
+  panel.hidden = true;
+  const trigger = element('history');
+  trigger.setAttribute('aria-expanded', 'false');
+  if (restoreFocus) trigger.focus();
+}
+function showHistory(items: { id: string; title: string; surface: string; hasMessages?: boolean }[]) {
+  if (!historyRequested) return;
+  historyRequested = false;
+  const list = element('conversations');
+  list.replaceChildren(...items.filter(item => item.hasMessages !== false).slice(0, 5).map(item => {
+    const button = document.createElement('button'); button.className = 'conversation'; button.textContent = item.title;
+    button.onclick = () => {
+      const view = views.get(item.surface);
+      closeHistory(true);
+      if (!view) return;
+      activate(item.surface);
+      requestTab(view, { type: 'conversation', surface: item.surface, id: item.id });
+    };
+    const row = document.createElement('li'); row.append(button); return row;
   }));
+  const empty = list.childElementCount === 0;
+  list.hidden = empty; element('history-empty').hidden = !empty;
+  element('history-panel').hidden = false;
+  element('history').setAttribute('aria-expanded', 'true');
+  element('history-new').focus();
 }
 function receive(event: Record<string, unknown>) {
   if (event.type === 'openUpdates') { openUpdates(); return; }
@@ -339,60 +519,88 @@ function receive(event: Record<string, unknown>) {
     element('expand').querySelector('use')?.setAttribute('href', `icons.svg#chevron-${event.expanded ? 'up' : 'down'}`);
     document.body.dataset.expanded = String(event.expanded); return;
   }
-  if (event.type === 'disconnected') { reset(); hostRequested = false; busy(true); void discover().catch(fail); return; }
+  if (event.type === 'disconnected') {
+    if (element('recover').hidden) { reset(); hostRequested = false; busy(true); void discover().catch(fail); }
+    return;
+  }
   if (event.type === 'openSurface' && typeof event.surface === 'string') {
     requested = { id: event.surface, preserveFocus: event.preserveFocus === true };
     if (surfaces.some(surface => surface.id === event.surface)) { if (!requested.preserveFocus) activate(requested.id); requested = undefined; }
     return;
   }
   if (event.type === 'hello') {
+    if (!element('recover').hidden) return;
+    const closingNeighbor = closingTabs.has(selected) ? tabAfterClose(surfaces, selected)?.id : undefined;
     surfaces = (event.surfaces as Surface[]).filter(surface => surface.tab !== false);
+    for (const id of views.keys()) if (!closingTabs.has(id) && !surfaces.some(surface => surface.id === id)) removeView(id);
     updateConversationActions();
     renderOptions((event.platforms ?? []) as { id: string; label: string; icon?: string }[]);
-    element('tab-strip').hidden = activeHost?.signedIn === false;
-    const initial = requested && surfaces.some(surface => surface.id === requested!.id) ? requested : { id: initialSurface(surfaces, selected || localStorage.getItem('vibes.surface'))?.id ?? '', preserveFocus: false };
+    element('tab-bar').hidden = activeHost?.signedIn === false;
+    const saved = selected || localStorage.getItem('vibes.surface');
+    const next = !surfaces.some(surface => surface.id === selected) ? closingNeighbor ?? saved : saved;
+    const initial = requested && surfaces.some(surface => surface.id === requested!.id) ? requested : { id: initialSurface(surfaces, next)?.id ?? '', preserveFocus: false };
     if (activeHost?.signedIn !== false && !surfaces.length) { busy(true); void send({ type: 'ensureTab' }).catch(fail); }
     if (activeHost?.signedIn !== false) {
-      for (const surface of surfaces) if (!views.has(surface.id)) void loadSurface(surface.id, false).catch(fail);
+      for (const surface of surfaces) if (!views.has(surface.id)) loadSurface(surface.id);
       if (initial.id && (!initial.preserveFocus || !selected)) activate(initial.id);
     }
     requested = undefined; renderTabs(); return;
   }
   const view = typeof event.surface === 'string' ? views.get(event.surface) : undefined;
   if (event.type === 'document' && view) {
+    if (typeof event.requestId === 'string') {
+      const origin = [...views.values()].find(candidate => candidate.request?.id === event.requestId);
+      if (!origin) return;
+      if (origin !== view) {
+        const request = origin.request;
+        finishTabLoad(origin);
+        view.request = request; view.loading.set(true);
+      }
+    }
     view.token = crypto.randomUUID(); view.epoch = Number(event.epoch); view.ready = false; view.pending = [];
     const token = view.token;
-    void action('document', { key: event.surface, html: chatDocument(String(event.html), token, activeHost?.theme ?? {}, view.state, glass, document.documentElement.dataset.motion !== 'off') }).then(path => { if (views.get(String(event.surface)) === view && view.token === token && view.frame.isConnected) view.frame.src = String(path); }).catch(fail); return;
+    void installDocument(view, String(event.html), token);
+    return;
   }
   if (event.type === 'event' && view && event.epoch === view.epoch) {
     const message = event.message as { type?: string };
     if (!view.ready) view.pending.push(message); else view.frame.contentWindow?.postMessage({ type: 'event', token: view.token, message }, '*');
-    if (event.surface === selected && ['done', 'live', 'state', 'browserState', 'view'].includes(message.type ?? '')) busy(false);
     return;
   }
-  if (event.type === 'error') { busy(false); feedback(typeof event.text === 'string' ? event.text : t('Could not complete the action. Try again.'), true); }
-  if (event.type === 'history') {
-    const list = element('conversations');
-    const items = event.conversations as { id: string; title: string; surface: string; hasMessages?: boolean }[];
-    list.replaceChildren(...items.filter(item => item.hasMessages !== false).slice(0, 5).map(item => {
-      const button = document.createElement('button'); button.className = 'conversation'; button.textContent = item.title;
-      button.onclick = () => { activate(item.surface); busy(true); void send({ type: 'conversation', surface: item.surface, id: item.id }).catch(fail); }; return button;
-    }));
-    if (!list.childElementCount) list.textContent = t('No conversations yet.');
-    element('history-panel').hidden = false;
+  if (event.type === 'error') {
+    const message = typeof event.text === 'string' ? event.text : actionErrorMessage();
+    if (view?.request && view.request.id === event.requestId) failTabLoad(view, message);
+    else feedback(message, true);
+  }
+  if (event.type === 'history') showHistory(event.conversations as Parameters<typeof showHistory>[0]);
+}
+async function installDocument(view: View, html: string, token: string) {
+  const request = view.request;
+  const current = () => view.frame.isConnected && view.token === token && view.request === request;
+  try {
+    const path = await action('document', { key: view.id, html: chatDocument(html, token, activeHost?.theme ?? {}, view.state, glass, document.documentElement.dataset.motion !== 'off') });
+    if (!current()) return;
+    view.restoreFocus = document.activeElement === view.frame;
+    view.frame.inert = true; view.frame.src = String(path);
+  } catch (error) {
+    if (current()) failTabLoad(view, error instanceof ActionError ? error.message : t('The conversation did not load. Try again.'));
   }
 }
 function fail(error: unknown) {
-  if (!connected || !surfaces.length) { recover(); return; }
-  busy(false); feedback(error instanceof Error ? error.message : t('Could not complete the action. Try again.'), true); }
+  const failure = error instanceof ActionError ? error : undefined;
+  if (!connected || !surfaces.length) { recover(failure); return; }
+  feedback(failure?.message ?? actionErrorMessage(), true);
+}
 addEventListener('message', event => {
   const entry = [...views].find(([, view]) => event.source === view.frame.contentWindow && view.token && event.data?.token === view.token);
   if (!entry) return;
   const [id, view] = entry;
-  if (event.data.type === 'ready') {
-    view.ready = true;
+  if (event.data.type === 'ready' && !view.ready) {
+    view.ready = true; view.frame.inert = false;
     for (const message of view.pending) view.frame.contentWindow?.postMessage({ type: 'event', token: view.token, message }, '*');
-    view.pending = []; if (id === selected) busy(false);
+    view.pending = []; finishTabLoad(view);
+    if (view.restoreFocus && id === selected && document.activeElement === document.body) view.frame.focus({ preventScroll: true });
+    view.restoreFocus = false;
   }
   if (event.data.type === 'state') view.state = event.data.state;
   if (event.data.type === 'input' && (event.data.message as { type?: string } | undefined)?.type === 'vibesShortcutRecording') { void action('shortcutRecording', { recording: (event.data.message as { recording?: unknown }).recording === true }).catch(fail); return; }
@@ -407,7 +615,10 @@ addEventListener('message', event => {
 function bind(id: string, run: () => Promise<unknown>, disabled: () => boolean = () => false) {
   const button = element<HTMLButtonElement>(id);
   let running = false;
-  const refresh = () => { button.disabled = running || disabled(); };
+  const refresh = () => {
+    button.disabled = running || disabled();
+    if (running) button.setAttribute('aria-busy', 'true'); else button.removeAttribute('aria-busy');
+  };
   button.onclick = async () => {
     if (running || disabled()) return;
     running = true; refresh();
@@ -428,25 +639,47 @@ bind('expand', async () => {
   finally { delete body.dataset.resizing; }
 });
 bind('hide', () => action('hide'));
-bind('retry', async () => { element('recover').hidden = true; hostRequested = false; connected = false; activeHost = undefined; busy(true); await discover(); });
+element('loading-recovery').onclick = () => recover();
+bind('retry', async () => {
+  element('recover').hidden = true;
+  if (!discovering) hostRequested = false;
+  connected = false; activeHost = undefined; busy(true);
+  await discover();
+});
 bind('sign-in-copy', async () => { await action('copySignInLink'); feedback(t('Sign-in link copied. Paste it in your browser.')); });
 let updatesState: UpdatesState = { products: [], busy: false };
 let updatesDismissed = false;
 let closeAfterUpdateCheck = false;
+let beforeUpdates: HTMLElement | undefined;
 function drawUpdates() {
-  renderUpdates(element('update-products'), updatesState, async product => { await action('installUpdate', { product }); }, text => action('copyText', { text }));
-  element('update-close').textContent = t(updatesCurrent(updatesState) ? 'Continue' : 'Later');
-  element<HTMLButtonElement>('update-install').disabled = updatesState.busy || !updatesState.products.some(item => item.status === 'available');
-  element<HTMLButtonElement>('update-check').disabled = updatesState.busy;
-  element<HTMLButtonElement>('update-close').disabled = updatesState.busy;
+  const dialog = element('update');
+  preserveFocus(dialog, () => {
+    renderUpdates(element('update-products'), updatesState, async product => { await action('installUpdate', { product }); }, text => action('copyText', { text }));
+    element('update-close').textContent = t(updatesCurrent(updatesState) ? 'Continue' : 'Later');
+    element<HTMLButtonElement>('update-install').disabled = updatesState.busy || !updatesState.products.some(item => item.status === 'available');
+    element<HTMLButtonElement>('update-check').disabled = updatesState.busy;
+    element<HTMLButtonElement>('update-close').disabled = updatesState.busy;
+    for (const id of ['update-install', 'update-check']) element(id).setAttribute('aria-busy', String(updatesState.busy));
+  }, () => element('update-title'));
 }
 function openUpdates() {
-  element('update').hidden = false;
+  const dialog = element('update');
+  if (dialog.hidden) {
+    beforeUpdates = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : undefined;
+    closeHistory();
+    for (const picker of pickers) closePicker(picker);
+    element('titlebar').inert = true; element('surfaces').inert = true;
+    dialog.hidden = false; dialog.scrollTop = 0;
+  }
   busy(false);
   if (document.body.dataset.expanded === 'false') void action('expand').catch(fail);
   drawUpdates();
 }
-bind('updates-open', async () => { openUpdates(); await action('checkUpdates'); });
+element('updates-open').onclick = () => {
+  if (!element('update').hidden) return;
+  openUpdates();
+  void action('checkUpdates').catch(fail);
+};
 bind('update-install', async () => { await action('installUpdate'); });
 bind('update-check', async () => {
   closeAfterUpdateCheck = true;
@@ -454,49 +687,94 @@ bind('update-check', async () => {
   catch (error) { closeAfterUpdateCheck = false; throw error; }
 });
 function closeUpdates() {
-  if (updatesState.busy) return;
-  updatesDismissed = true; element('update').hidden = true; element('updates-open').focus();
+  const dialog = element('update');
+  if (updatesState.busy || dialog.hidden) return;
+  updatesDismissed = true; dialog.hidden = true;
+  element('titlebar').inert = false; element('surfaces').inert = false;
+  const previous = beforeUpdates; beforeUpdates = undefined;
+  if (previous?.isConnected) previous.focus({ preventScroll: true });
+  if (document.activeElement !== previous) element('updates-open').focus();
 }
 bind('update-close', async () => closeUpdates());
 bind('sign-in', async () => { await action('signIn'); await discover(); });
-bind('history', () => send({ type: 'history', surface: selected, all: true }));
+bind('history', async () => {
+  if (!element('history-panel').hidden) { closeHistory(true); return; }
+  historyRequested = true;
+  try { await send({ type: 'history', surface: selected, all: true }); }
+  catch (error) { closeHistory(); throw error; }
+});
 const refreshScheduleQueue = bind('schedule-queue', async () => {
-  element<HTMLDetailsElement>('conversation-actions').open = false;
+  closePicker('conversation-actions', true);
   await send({ type: 'action', surface: selected, action: 'scheduleQueue' });
 }, () => surfaces.find(surface => surface.id === selected)?.disabledActions?.includes('scheduleQueue') === true);
-bind('history-new', async () => { element('history-panel').hidden = true; await send({ type: 'newConversation', surface: selected }); });
-const closeHistory = () => { if (element('history-panel').hidden) return; element('history-panel').hidden = true; views.get(selected)?.frame.focus(); };
-addEventListener('pointerdown', event => { const target = event.target as Node; if (!element('history-panel').contains(target) && !element('history').contains(target)) closeHistory(); });
-addEventListener('blur', () => { if (document.activeElement?.tagName === 'IFRAME') { closeHistory(); element<HTMLDetailsElement>('tab-picker').open = false; element<HTMLDetailsElement>('conversation-actions').open = false; } });
+bind('history-new', async () => { closeHistory(true); await send({ type: 'newConversation', surface: selected }); });
+const pickers = ['tab-picker', 'conversation-actions'];
+function closePicker(id: string, restoreFocus = false) {
+  const picker = element<HTMLDetailsElement>(id);
+  if (!picker.open) return;
+  picker.open = false;
+  if (restoreFocus) picker.querySelector('summary')?.focus();
+}
+function dismissOutside(target: EventTarget | null) {
+  if (!(target instanceof Node)) return;
+  if (!element('history-panel').contains(target) && !element('history').contains(target)) closeHistory();
+  for (const id of pickers) if (!element(id).contains(target)) closePicker(id);
+}
+addEventListener('pointerdown', event => dismissOutside(event.target));
+addEventListener('focusin', event => dismissOutside(event.target));
+addEventListener('blur', () => { if (document.activeElement instanceof HTMLIFrameElement) dismissOutside(document.activeElement); });
 addEventListener('keydown', event => {
-  if (element('update').hidden) { if (event.key === 'Escape') closeHistory(); return; }
-  if (event.key === 'Escape') { event.preventDefault(); closeUpdates(); }
+  const dialog = element('update');
+  if (dialog.hidden) {
+    if (event.key !== 'Escape') return;
+    const open = pickers.find(id => element<HTMLDetailsElement>(id).open);
+    if (open) closePicker(open, true);
+    else if (!element('history-panel').hidden) closeHistory(true);
+    else return;
+    event.preventDefault();
+    return;
+  }
+  if (event.key === 'Escape') { event.preventDefault(); closeUpdates(); return; }
   if (event.key !== 'Tab') return;
-  const buttons = Array.from(element('update').querySelectorAll<HTMLButtonElement>('button:not(:disabled)'));
+  const buttons = Array.from(dialog.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'));
   const first = buttons[0], last = buttons.at(-1);
-  if (!first) { event.preventDefault(); return; }
-  if (!element('update').contains(document.activeElement) || (event.shiftKey && document.activeElement === first)) { event.preventDefault(); (event.shiftKey ? last : first)?.focus(); }
+  if (!first) { event.preventDefault(); element('update-title').focus(); return; }
+  if (!buttons.includes(document.activeElement as HTMLButtonElement) || (event.shiftKey && document.activeElement === first)) { event.preventDefault(); (event.shiftKey ? last : first)?.focus(); }
   else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
 });
 const stream = new EventSource('events');
 stream.onmessage = event => { try { receive(JSON.parse(event.data)); } catch (error) { fail(error); } };
-stream.onerror = () => { recover(); };
+stream.onerror = () => { if (element('recover').hidden) recover(new ActionError('HOST_DISCONNECTED')); };
 localize(navigator.language); void onboarding().catch(() => undefined).finally(() => { onboarded = true; void discover().catch(fail); });
-setInterval(() => { void discover().catch(() => undefined); }, 3000);
+setInterval(() => { void discover().catch(fail); }, 3000);
 document.documentElement.dataset.ready = 'true';
-addEventListener('beforeunload', () => { loadingIndicator.dispose(); stream.close(); });
+addEventListener('beforeunload', () => { loadingIndicator.dispose(); for (const view of views.values()) view.loading.dispose(); stream.close(); });
 
-addEventListener('keydown', event => { for (const id of ['tab-picker', 'conversation-actions']) if (event.key === 'Escape' && element<HTMLDetailsElement>(id).open) { element<HTMLDetailsElement>(id).open = false; element(id).querySelector<HTMLElement>('summary')?.focus(); } });
-addEventListener('pointerdown', event => { for (const id of ['tab-picker', 'conversation-actions']) if (!element(id).contains(event.target as Node)) element<HTMLDetailsElement>(id).open = false; });
 function placePicker(id: string) {
   const picker = element<HTMLDetailsElement>(id); const panel = picker.querySelector<HTMLElement>('.picker-panel'); if (!picker.open || !panel) return;
   const anchor = picker.querySelector('summary')!.getBoundingClientRect();
   panel.style.top = `${anchor.bottom + 4}px`; panel.style.visibility = 'visible';
   panel.style.left = `${Math.max(8, Math.min(anchor.left, innerWidth - panel.offsetWidth - 8))}px`;
 }
-for (const id of ['tab-picker', 'conversation-actions']) {
-  element(id).querySelector('summary')!.addEventListener('click', () => requestAnimationFrame(() => placePicker(id)));
-  element(id).addEventListener('toggle', () => placePicker(id));
+for (const id of pickers) {
+  const picker = element<HTMLDetailsElement>(id);
+  picker.addEventListener('toggle', () => {
+    if (!picker.open) return;
+    placePicker(id);
+    if (document.activeElement === picker.querySelector('summary')) picker.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
+  });
   addEventListener('resize', () => placePicker(id));
 }
-Object.assign(window, { vibesSplash: () => { const node = element('loading'); if (node.dataset.off !== 'true') return; const logo = element<HTMLImageElement>('loading-logo'); logo.src = `logo-animated.svg?${Date.now()}`; node.dataset.off = 'false'; setTimeout(() => { if (views.get(selected)?.ready) node.dataset.off = 'true'; }, 1000); }, vibesCloseActiveTab: () => { if (selected) void closeTab(selected).catch(fail); } });
+function showSplash() {
+  const node = element('loading');
+  if (node.dataset.off !== 'true') return;
+  const logo = element<HTMLImageElement>('loading-logo');
+  logo.src = `logo-animated.svg?${Date.now()}`;
+  node.dataset.splashOnly = 'true'; node.dataset.off = 'false';
+  setTimeout(() => {
+    if (node.dataset.splashOnly !== 'true') return;
+    delete node.dataset.splashOnly; node.dataset.off = 'true';
+  }, 1000);
+}
+
+Object.assign(window, { vibesSplash: showSplash, vibesCloseActiveTab: () => { if (selected) void closeTab(selected).catch(fail); } });

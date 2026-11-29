@@ -7,6 +7,22 @@ export function needsSelection(surfaces: Surface[], selected: string, signedOut:
   return !signedOut && surfaces.length > 0 && !surfaces.some(surface => surface.id === selected);
 }
 
+export function tabAfterClose<T extends { id: string }>(tabs: T[], id: string) {
+  const index = tabs.findIndex(tab => tab.id === id);
+  return index < 0 ? undefined : tabs[index + 1] ?? tabs[index - 1];
+}
+
+export function tabNavigationIndex(key: string, index: number, count: number) {
+  if (count < 1 || index < 0 || index >= count) return -1;
+  switch (key) {
+    case 'ArrowRight': return (index + 1) % count;
+    case 'ArrowLeft': return (index + count - 1) % count;
+    case 'Home': return 0;
+    case 'End': return count - 1;
+    default: return -1;
+  }
+}
+
 export function moveTab<T extends { id: string }>(tabs: T[], id: string, before?: string): T[] {
   const tab = tabs.find(item => item.id === id);
   if (tabs.length < 2 || !tab || before === id || (before !== undefined && !tabs.some(item => item.id === before))) return tabs;
