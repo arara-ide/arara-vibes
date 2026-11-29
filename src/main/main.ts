@@ -1,5 +1,5 @@
 import { registerShellBridge } from './bridge';
-import { app, BrowserWindow, clipboard, globalShortcut, Menu, nativeTheme, powerSaveBlocker, Tray, nativeImage, screen, shell } from 'electron';
+import { app, BrowserWindow, clipboard, globalShortcut, Menu, powerSaveBlocker, Tray, nativeImage, screen, shell } from 'electron';
 import { join, resolve } from 'node:path';
 import { appendFileSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -18,6 +18,7 @@ import { defaultShortcut, loadPreferences, normalizePreferences, resolveLanguage
 import { APP_ICON, TRAY_ASSETS } from './tray';
 import { compactWindowBounds, expandedWindowBounds, fitWindowBounds, rememberWindowBounds, RESIZE_SETTLE_MS, WINDOW_SIZE, type WindowPlacement } from './windowPlacement';
 import { loadWindowPlacement, saveWindowPlacement } from './windowPlacementStore';
+import { ShellError } from '../transport';
 
 const smoke = process.argv.includes('--smoke-test');
 const integration = process.argv.includes('--integration-test');
@@ -232,7 +233,7 @@ async function run(action: string) {
           server?.emit({ type: 'openUpdates' });
           void updates.check();
         }
-        if (!options) throw new Error(t('Open Updates to install or update Arara Code and start the chat.'));
+        if (!options) throw new ShellError('CODE_REQUIRED');
         const prepared = await prepareBackgroundRuntime(options);
         const isolated = await prepareMacBackgroundRuntime(prepared, join(app.getPath('userData'), 'runtime/mac-host'));
         if (integration) process.stdout.write(`Background runtime prepared: ${isolated.executable}\n`);
@@ -278,7 +279,6 @@ else {
     window.webContents.on('will-navigate', (event, url) => { if (url !== server?.url) event.preventDefault(); });
     window.on('close', event => { if (quitting) return; event.preventDefault(); if (preferences.closeAction === 'quit') app.quit(); else window?.hide(); });
     if (process.platform === 'darwin') {
-      nativeTheme.themeSource = 'dark';
       window.setBackgroundColor('#00000000'); glass = true;
       try {
         const liquid = require('electron-liquid-glass') as { isGlassSupported(): boolean; addView(handle: Buffer, options: { cornerRadius?: number; tintColor?: string }): number; unstable_setVariant(id: number, variant: number): void; GlassMaterialVariant: { clear: number } };

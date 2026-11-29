@@ -1,6 +1,7 @@
 import { t } from '../i18n';
 import { UPDATE_PRODUCTS, type ProductUpdate, type UpdatesState } from '../main/updates';
 import type { UpdateProduct } from '../main/updates';
+import { icon } from './icons';
 
 export function updatesCurrent(state: UpdatesState) {
   return !state.busy && UPDATE_PRODUCTS.every(product => state.products.some(item => item.product === product && item.status === 'current'));
@@ -26,18 +27,20 @@ export function updateStatus(item: ProductUpdate): string {
   }
 }
 
-const COPY_ICON = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><rect x="5" y="5" width="9" height="9" rx="1.5"/><path d="M11 3V2H2v9h1"/></svg>';
-const CHECK_ICON = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="m3 8 3 3 7-7"/></svg>';
 const COPIED_MS = 1000;
 
 export function commandBlock(command: string, copy: (text: string) => Promise<unknown>): HTMLElement {
   const pre = document.createElement('pre'); pre.className = 'code';
   const code = document.createElement('code'); code.textContent = command;
   const button = document.createElement('button'); button.type = 'button'; button.className = 'copy';
-  const idle = () => { button.innerHTML = COPY_ICON; button.title = t('Copy command'); button.setAttribute('aria-label', t('Copy command')); };
+  const setCopyState = (copied: boolean) => {
+    button.replaceChildren(icon(copied ? 'check' : 'copy'));
+    button.title = t(copied ? 'Copied' : 'Copy command');
+    button.setAttribute('aria-label', button.title);
+  };
   let timer: ReturnType<typeof setTimeout> | undefined;
-  idle();
-  button.onclick = () => { void copy(command).then(() => { button.innerHTML = CHECK_ICON; button.setAttribute('aria-label', t('Copied')); clearTimeout(timer); timer = setTimeout(idle, COPIED_MS); }, () => undefined); };
+  setCopyState(false);
+  button.onclick = () => { void copy(command).then(() => { setCopyState(true); clearTimeout(timer); timer = setTimeout(() => setCopyState(false), COPIED_MS); }, () => undefined); };
   pre.append(code, button); return pre;
 }
 
@@ -49,8 +52,13 @@ export function renderUpdates(container: HTMLElement, state: UpdatesState, insta
     const current = document.createElement('p'); current.textContent = item.current ? t('Installed: {0}', item.current) : t('Version unavailable');
     const status = document.createElement('p'); status.className = 'update-status'; status.textContent = updateStatus(item); status.setAttribute('role', 'status');
     description.append(title, current, status);
-    if (item.command) description.append(commandBlock(item.command, copy));
+    if (item.command) {
+      const command = commandBlock(item.command, copy);
+      command.querySelector('button')!.id = `copy-update-${item.product}`;
+      description.append(command);
+    }
     const button = document.createElement('button'); button.className = 'soft-btn'; button.textContent = t(item.store ? 'Open Microsoft Store' : 'Update now');
+    button.id = `install-update-${item.product}`;
     button.setAttribute('aria-label', t('Update {0}', title.textContent));
     button.disabled = state.busy || (item.status !== 'available' && item.status !== 'error');
     button.onclick = async () => { button.disabled = true; try { await install(item.product); } catch { status.textContent = t('Could not complete the action. Try again.'); } finally { button.disabled = state.busy; } };

@@ -4,7 +4,20 @@ import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import type { UpdatesState, UpdateProduct } from '../main/updates';
 import { HostConnection } from './connection';
-import type { ShellReply } from '../transport';
+import { ACTION_ERROR_HEADER, ShellError, type ShellErrorCode, type ShellReply } from '../transport';
+
+const requestLimit = 24 * 1024 * 1024;
+const rejected = (status: number, code: ShellErrorCode, result: unknown = null): ShellReply => ({ status, result, code });
+function sendReply(response: ServerResponse, reply: ShellReply) {
+  if (reply.code) response.setHeader(ACTION_ERROR_HEADER, reply.code);
+  response.setHeader('Content-Type', 'application/json');
+  response.writeHead(reply.status).end(JSON.stringify(reply.result));
+}
+
+const actionFailures = new Map<string, ShellErrorCode>([
+  ['startHost', 'HOST_START_FAILED'], ['connect', 'HOST_UNAVAILABLE'], ['message', 'HOST_MESSAGE_REJECTED'],
+  ['signIn', 'SIGN_IN_FAILED'], ['copySignInLink', 'SIGN_IN_LINK_FAILED'],
+]);
 
 export interface ShellActions { run(action: string): Promise<unknown>; state(): { pinned: boolean; expanded: boolean; glass?: boolean; update?: string; updates?: UpdatesState }; locale: string; preferences?(update?: unknown): Promise<unknown>; checkUpdates?(): Promise<unknown>; installUpdate?(product?: UpdateProduct): Promise<unknown>; copyText?(text: string): void; shortcutRecording?(recording: boolean): void; hostEvent?(event: Record<string, unknown>): void }
 export async function startShell(directory: string, actions: ShellActions) {
@@ -20,12 +33,12 @@ export async function startShell(directory: string, actions: ShellActions) {
   };
   const connection = new HostConnection(message => { actions.hostEvent?.(message); emit(message); });
   const dispatch = async (value: unknown): Promise<ShellReply> => {
-    if (!value || typeof value !== 'object' || Array.isArray(value)) return { status: 400, result: null };
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return rejected(400, 'INVALID_ACTION');
+    const input = value as { action: string; key?: string; id?: string; message?: Record<string, unknown>; html?: string; text?: unknown };
     try {
-      if (Buffer.byteLength(JSON.stringify(value)) > 24 * 1024 * 1024) return { status: 413, result: null };
-      const input = value as { action: string; key?: string; id?: string; message?: Record<string, unknown>; html?: string; text?: unknown };
+      if (Buffer.byteLength(JSON.stringify(value)) > requestLimit) return rejected(413, 'REQUEST_TOO_LARGE');
       let result: unknown;
-      if (input.action === 'document' && typeof input.html === 'string') { const key = typeof input.key === 'string' ? input.key : 'default'; if (!documents.has(key) && documents.size >= 128) { return { status: 429, result: null }; } const document = { path: `document-${randomBytes(16).toString('hex')}`, html: input.html }; documents.set(key, document); result = document.path; }
+      if (input.action === 'document' && typeof input.html === 'string') { const key = typeof input.key === 'string' ? input.key : 'default'; if (!documents.has(key) && documents.size >= 128) return rejected(429, 'DOCUMENT_LIMIT'); const document = { path: `document-${randomBytes(16).toString('hex')}`, html: input.html }; documents.set(key, document); result = document.path; }
       else if (input.action === 'discover') result = await connection.discover();
       else if (input.action === 'connect' && typeof input.id === 'string') result = await connection.connect(input.id);
       else if (input.action === 'message' && input.message && typeof input.message === 'object') result = await connection.send(input.message);
@@ -36,15 +49,19 @@ export async function startShell(directory: string, actions: ShellActions) {
       else if (input.action === 'checkUpdates' && actions.checkUpdates) result = await actions.checkUpdates();
       else if (input.action === 'installUpdate' && actions.installUpdate) {
         const product = (input as { product?: unknown }).product;
-        if (product !== undefined && product !== 'arara-code' && product !== 'arara-vibes') { return { status: 400, result: null }; }
+        if (product !== undefined && product !== 'arara-code' && product !== 'arara-vibes') return rejected(400, 'INVALID_ACTION');
         result = await actions.installUpdate(product);
       }
       else if (input.action === 'signIn') result = await connection.signIn();
       else if (input.action === 'disconnect') { connection.disconnect(); actions.hostEvent?.({ type: 'disconnected' }); }
       else if (['expand', 'hide', 'startHost'].includes(input.action)) { result = await actions.run(input.action); emit({ type: 'shell', ...actions.state() }); }
-      else { return { status: 400, result: null }; }
+      else return rejected(400, 'INVALID_ACTION');
       return { status: 200, result: result ?? null };
-    } catch { return { status: 500, result: { error: 'Action failed' } }; }
+    } catch (error) {
+      const code = error instanceof ShellError ? error.code : actionFailures.get(input.action) ?? 'ACTION_FAILED';
+      console.error('[Vibes] Shell action failed:', code);
+      return rejected(500, code, { error: 'Action failed' });
+    }
   };
   let origin = '';
   const server = createServer(async (request, response) => {
@@ -62,20 +79,19 @@ export async function startShell(directory: string, actions: ShellActions) {
         response.on('close', () => { clearInterval(timer); listeners.delete(response); }); return;
       }
       if (request.method === 'POST' && route === 'action') {
-        if (request.headers['content-type'] !== 'application/json') { response.writeHead(415).end(); return; }
+        if (request.headers['content-type'] !== 'application/json') { response.setHeader(ACTION_ERROR_HEADER, 'INVALID_ACTION'); response.writeHead(415).end(); return; }
         const chunks: Buffer[] = [];
         let bytes = 0;
         for await (const chunk of request) {
           const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
           bytes += buffer.length;
-          if (bytes > 24 * 1024 * 1024) { response.writeHead(413).end(); return; }
+          if (bytes > requestLimit) { response.setHeader(ACTION_ERROR_HEADER, 'REQUEST_TOO_LARGE'); response.writeHead(413).end(); return; }
           chunks.push(buffer);
         }
         let parsed: unknown;
         try { parsed = JSON.parse(Buffer.concat(chunks, bytes).toString('utf8')); }
-        catch { response.setHeader('Content-Type', 'application/json'); response.writeHead(400).end(JSON.stringify({ error: 'Invalid JSON' })); return; }
-        const reply = await dispatch(parsed);
-        response.setHeader('Content-Type', 'application/json'); response.writeHead(reply.status).end(JSON.stringify(reply.result)); return;
+        catch { sendReply(response, rejected(400, 'INVALID_ACTION', { error: 'Invalid JSON' })); return; }
+        sendReply(response, await dispatch(parsed)); return;
       }
       const document = [...documents.values()].find(item => item.path === route);
       if (request.method === 'GET' && document) { response.setHeader('Content-Type', 'text/html'); response.setHeader('Content-Security-Policy', "frame-ancestors 'self'; base-uri 'none'; form-action 'none'"); response.end(document.html); return; }
@@ -85,7 +101,7 @@ export async function startShell(directory: string, actions: ShellActions) {
       response.setHeader('Content-Type', asset[1]);
       response.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-src 'self' about:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
       response.end(await readFile(join(directory, asset[0])));
-    } catch { response.writeHead(500).end(JSON.stringify({ error: 'Action failed' })); }
+    } catch { if (!response.headersSent) sendReply(response, rejected(500, 'ACTION_FAILED', { error: 'Action failed' })); else response.end(); }
   });
   await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
   const address = server.address();

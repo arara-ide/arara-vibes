@@ -1,5 +1,5 @@
-import { expect, it } from 'vitest';
-import { initialSurface, tabLabel } from './tabs';
+import { describe, expect, it } from 'vitest';
+import { initialSurface, moveTab, needsSelection, tabAfterClose, tabLabel, tabNavigationIndex } from './tabs';
 
 it('restores the selected tab and labels tabs by platform, never by conversation', () => {
   const entries = [{ id: 'a', label: 'Codex', kind: 'ai' }, { id: 'b', label: 'Claude Code', kind: 'ai', conversationTitle: 'Review the change' }, { id: 'settings', label: 'Settings', kind: 'settings' }];
@@ -9,9 +9,6 @@ it('restores the selected tab and labels tabs by platform, never by conversation
   expect(tabLabel(entries[0])).toBe('Codex');
   expect(tabLabel(entries[1])).toBe('Claude Code');
 });
-import { describe } from 'vitest';
-import { needsSelection } from './tabs';
-
 describe('tab selection fallback', () => {
   const tabs = [{ id: 'settings', label: 'Settings', kind: 'settings' }, { id: 'a', label: 'Codex', kind: 'ai' }];
   it('falls back to the first open tab, whatever its kind', () => {
@@ -39,7 +36,23 @@ it('restores the sharing tab without losing conversation tabs', () => {
   expect(initialSurface(tabs.slice(0, 1), 'sharing')).toBe(tabs[0]);
 });
 
-import { moveTab } from './tabs';
+it('finds the neighboring tab after closing, with a fallback at the end', () => {
+  const tabs = [{ id: 'a' }, { id: 'b' }, { id: 'c' }];
+  expect(tabAfterClose(tabs, 'a')).toBe(tabs[1]);
+  expect(tabAfterClose(tabs, 'b')).toBe(tabs[2]);
+  expect(tabAfterClose(tabs, 'c')).toBe(tabs[1]);
+  expect(tabAfterClose(tabs, 'missing')).toBeUndefined();
+  expect(tabAfterClose(tabs.slice(0, 1), 'a')).toBeUndefined();
+});
+
+it('wraps tab navigation and ignores keys outside the tab navigation pattern', () => {
+  expect(tabNavigationIndex('ArrowLeft', 0, 3)).toBe(2);
+  expect(tabNavigationIndex('ArrowRight', 2, 3)).toBe(0);
+  expect(tabNavigationIndex('Home', 1, 3)).toBe(0);
+  expect(tabNavigationIndex('End', 1, 3)).toBe(2);
+  expect(tabNavigationIndex('Enter', 1, 3)).toBe(-1);
+  expect(tabNavigationIndex('ArrowRight', 0, 0)).toBe(-1);
+});
 
 it('moves a tab between its neighbors or to the end without mutating the original order', () => {
   const tabs = [{ id: 'a' }, { id: 'b' }, { id: 'settings' }];

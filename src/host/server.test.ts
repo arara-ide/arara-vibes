@@ -3,6 +3,7 @@ import { startShell } from './server';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { ACTION_ERROR_HEADER } from '../transport';
 
 const cleanups: (() => unknown)[] = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
@@ -87,10 +88,34 @@ it('shares action validation and limits between native IPC and HTTP', async () =
     expect((await shell.dispatch(input)).status).toBe(400);
     expect((await post(input)).status).toBe(400);
   }
-  expect(await shell.dispatch({ action: 'hide', extra: 'x'.repeat(24 * 1024 * 1024) })).toEqual({ status: 413, result: null });
+  expect(await shell.dispatch({ action: 'hide', extra: 'x'.repeat(24 * 1024 * 1024) })).toEqual({ status: 413, result: null, code: 'REQUEST_TOO_LARGE' });
   expect(await shell.dispatch({ action: 'hide' })).toEqual({ status: 200, result: null });
   expect((await post({ action: 'hide' })).status).toBe(200);
   expect(calls).toEqual(['hide', 'hide']);
+});
+
+it('reports the document limit and still refreshes an existing document at capacity', async () => {
+  const shell = await startShell('/unused', { locale: 'en', state: () => ({ pinned: true, expanded: true }), run: async () => {} });
+  cleanups.push(() => shell.close());
+  const publish = (key: number) => shell.dispatch({ action: 'document', key: String(key), html: '<html></html>' });
+  for (let key = 0; key < 128; key++) expect((await publish(key)).status).toBe(200);
+  expect(await publish(128)).toEqual({ status: 429, result: null, code: 'DOCUMENT_LIMIT' });
+  expect((await publish(127)).status).toBe(200);
+});
+
+it('reports startup and disconnected host failures without leaking exception text', async () => {
+  const shell = await startShell('/unused', {
+    locale: 'pt', state: () => ({ pinned: true, expanded: true }),
+    run: async () => { throw new Error('A private path'); },
+  });
+  cleanups.push(() => shell.close());
+  expect(await shell.dispatch({ action: 'startHost' })).toEqual({ status: 500, result: { error: 'Action failed' }, code: 'HOST_START_FAILED' });
+  const reply = await fetch(new URL('action', shell.url), {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'message', message: { type: 'open' } }),
+  });
+  expect(reply.status).toBe(500);
+  expect(reply.headers.get(ACTION_ERROR_HEADER)).toBe('HOST_DISCONNECTED');
+  expect(await reply.json()).toEqual({ error: 'Action failed' });
 });
 
 it('notifies hostEvent when disconnecting from the companion host', async () => {

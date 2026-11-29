@@ -2,13 +2,16 @@ import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import { startShell } from '../src/host/server';
 import { defaultPreferences } from '../src/main/preferences';
+import { normalizeLocale } from '../src/i18n';
 
 app.setPath('userData', process.argv[3]);
 void app.whenReady().then(async () => {
   let attempts = 0;
   let started = 0;
+  const locale = normalizeLocale(process.env.ARARA_VIBES_TEST_LOCALE);
+  const startingText = { en: 'Starting Arara…', pt: 'Iniciando o Arara…', es: 'Iniciando Arara…' };
   const server = await startShell(process.argv[2], {
-    locale: 'en', state: () => ({ pinned: true, expanded: true }),
+    locale, state: () => ({ pinned: true, expanded: true }),
     run: async action => { if (action === 'startHost') started++; },
     preferences: async update => {
       if (update !== undefined && ++attempts === 1) throw new Error('Startup registration failed');
@@ -32,6 +35,13 @@ void app.whenReady().then(async () => {
     await evaluate("document.getElementById('onboarding-continue').click()");
     await until("document.getElementById('onboarding').hidden && document.getElementById('feedback').hidden");
     assert.equal(attempts, 2);
+    await until("document.documentElement.dataset.screen === 'loading'");
+    assert.equal(await evaluate("document.querySelector('#loading [role=status]')?.textContent"), startingText[locale]);
+    await evaluate("document.getElementById('loading-recovery').click()");
+    await until("document.activeElement.id === 'retry'");
+    assert.equal(await evaluate("getComputedStyle(document.getElementById('history')).cursor"), 'default');
+    await evaluate("document.getElementById('retry').click()");
+    await until("document.documentElement.dataset.screen === 'loading'");
     assert.equal(await evaluate("document.getElementById('brand-logo').getAttribute('src')"), 'logo.svg');
     assert.equal(await evaluate("(async()=>{const response=await fetch('logo-animated.svg');const svg=await response.text();return response.ok&&svg.includes('@keyframes arara-contour')&&svg.includes('#f5cc64')})()"), true);
     await evaluate("document.getElementById('loading').dataset.off='true'");
@@ -40,11 +50,11 @@ void app.whenReady().then(async () => {
     await evaluate("document.getElementById('recover').hidden=true;document.getElementById('recovery-fixture').remove()");
     assert.equal(await evaluate("getComputedStyle(document.getElementById('brand-logo')).pointerEvents"), 'none');
     for (const expanded of [true, false]) {
-      await evaluate(`document.body.dataset.expanded='${expanded}';document.getElementById('tab-strip').hidden=false`);
+      await evaluate(`document.body.dataset.expanded='${expanded}';document.getElementById('tab-bar').hidden=false`);
       assert.equal(await evaluate("getComputedStyle(document.querySelector('#titlebar .brand')).webkitAppRegion"), 'drag');
       if (!expanded) assert.equal(await evaluate("getComputedStyle(document.getElementById('tab-strip')).visibility"), 'hidden');
     }
-    process.stdout.write('PASS: shell branding loads; failed startup registration shows an error and keeps onboarding open until a successful retry\n');
+    process.stdout.write(`PASS: shell branding, onboarding retry and startup recovery (${locale})\n`);
   } finally { window.destroy(); server.close(); }
   app.quit();
 }).catch(error => { process.stderr.write(`${error.stack}\n`); app.exit(1); });

@@ -2,6 +2,7 @@ import { readdir, readFile, lstat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { randomUUID } from 'node:crypto';
+import { ShellError } from '../transport';
 
 export interface HostDescriptor { protocol: 1; pid: number; port: number; token: string }
 export interface HostInfo { id: string; workspace: string; locale: string; allowed: boolean; theme: Record<string, string>; logo: string; background?: boolean; signedIn?: boolean }
@@ -40,7 +41,7 @@ export class HostConnection {
   }
   async connect(id: string) {
     const host = this.hosts.get(id);
-    if (!host) throw new Error('Unknown IDE host');
+    if (!host) throw new ShellError('HOST_UNAVAILABLE');
     this.disconnect();
     const controller = new AbortController();
     this.controller = controller;
@@ -48,7 +49,7 @@ export class HostConnection {
     this.client = randomUUID();
     const response = await fetch(`http://127.0.0.1:${host.port}/events`, { headers: this.headers(), signal: controller.signal, redirect: 'error' });
     if (this.controller !== controller) { controller.abort(); return; }
-    if (!response.ok || !response.body) { this.disconnect(); throw new Error('IDE connection unavailable'); }
+    if (!response.ok || !response.body) { this.disconnect(); throw new ShellError('HOST_UNAVAILABLE'); }
     void this.read(response.body, controller);
   }
   private async read(stream: ReadableStream<Uint8Array>, controller: AbortController) {
@@ -76,20 +77,20 @@ export class HostConnection {
     finally { if (!controller.signal.aborted && this.controller === controller) { this.disconnect(); this.emit({ type: 'disconnected' }); } }
   }
   async signIn() {
-    if (!this.selected) throw new Error('IDE disconnected');
+    if (!this.selected) throw new ShellError('HOST_DISCONNECTED');
     const response = await fetch(`http://127.0.0.1:${this.selected.port}/signin`, { method: 'POST', headers: this.headers(), signal: AbortSignal.timeout(5 * 60_000), redirect: 'error' });
-    if (!response.ok) throw new Error('Sign in failed');
+    if (!response.ok) throw new ShellError('SIGN_IN_FAILED');
   }
   async copySignInLink() {
-    if (!this.selected) throw new Error('IDE disconnected');
+    if (!this.selected) throw new ShellError('HOST_DISCONNECTED');
     const response = await fetch(`http://127.0.0.1:${this.selected.port}/signin-link`, { method: 'POST', headers: this.headers(), signal: AbortSignal.timeout(15000), redirect: 'error' });
-    if (!response.ok) throw new Error('Copy failed');
+    if (!response.ok) throw new ShellError('SIGN_IN_LINK_FAILED');
   }
   private headers() { return { Authorization: `Bearer ${this.selected?.token}`, 'x-vibes-client': this.client }; }
   async send(message: Record<string, unknown>) {
-    if (!this.selected) throw new Error('IDE disconnected');
+    if (!this.selected) throw new ShellError('HOST_DISCONNECTED');
     const response = await fetch(`http://127.0.0.1:${this.selected.port}/message`, { method: 'POST', headers: { ...this.headers(), 'Content-Type': 'application/json' }, body: JSON.stringify(message), signal: AbortSignal.timeout(15000), redirect: 'error' });
-    if (!response.ok) throw new Error('IDE message rejected');
+    if (!response.ok) throw new ShellError(response.status === 413 ? 'REQUEST_TOO_LARGE' : 'HOST_MESSAGE_REJECTED');
   }
   async shutdown() {
     if (!this.selected) return;

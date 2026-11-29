@@ -58,3 +58,19 @@ it.each([true, false])('cancels pending loading work on disposal (%s)', active =
   expect(show).not.toHaveBeenCalled();
   expect(failed).not.toHaveBeenCalled();
 });
+
+it('keeps independent tab deadlines and dismisses a ready tab immediately', () => {
+  vi.useFakeTimers();
+  const first = { show: vi.fn(), failed: vi.fn() }, second = { show: vi.fn(), failed: vi.fn() };
+  const create = (tab: typeof first) => new Loading(tab.show, tab.failed, 0);
+  const one = create(first), two = create(second);
+  one.set(true); two.set(true);
+  one.set(false);
+  expect(first.show.mock.calls).toEqual([[true], [false]]);
+  expect(second.show.mock.calls).toEqual([[true]]);
+  vi.advanceTimersByTime(19999);
+  expect(second.failed).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(1);
+  expect(second.failed).toHaveBeenCalledOnce();
+  expect(first.failed).not.toHaveBeenCalled();
+});
