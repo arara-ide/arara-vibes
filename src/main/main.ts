@@ -1,5 +1,6 @@
 import { registerShellBridge } from './bridge';
 import { app, BrowserWindow, clipboard, globalShortcut, Menu, powerSaveBlocker, Tray, nativeImage, screen, shell } from 'electron';
+import { macPrivacyUrl } from '../macPrivacy';
 import { join, resolve } from 'node:path';
 import { appendFileSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -257,7 +258,7 @@ else {
     const locale = resolveLanguage(preferences.language, app.getLocale());
     setLocale(locale);
     updates = createUpdates();
-    server = await startShell(__dirname, { run, state: () => ({ pinned, expanded, glass, updates: updates.state() }), locale, preferences: updatePreferences, checkUpdates: () => updates.check(), installUpdate: product => updates.update(product), copyText: text => clipboard.writeText(text), shortcutRecording, hostEvent: event => {
+    server = await startShell(__dirname, { run, state: () => ({ pinned, expanded, glass, updates: updates.state() }), locale, preferences: updatePreferences, checkUpdates: () => updates.check(), installUpdate: product => updates.update(product), copyText: text => clipboard.writeText(text), openMacPrivacy: pane => process.platform === 'darwin' ? shell.openExternal(macPrivacyUrl(pane)) : Promise.resolve(), shortcutRecording, hostEvent: event => {
       if (event.type === 'keepAwake') setSleepBlocker(event.enabled === true);
       if (event.type === 'disconnected') setSleepBlocker(false);
     } });

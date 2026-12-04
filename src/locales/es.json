@@ -109,5 +109,9 @@
   "macOS blocked automatic installation. Drag the app from the opened installer to Applications and choose Replace.": "macOS bloqueó la instalación automática. Arrastra la app del instalador abierto a Aplicaciones y elige Reemplazar.",
   "Quit every open Arara Code window and try the update again.": "Cierra todas las ventanas abiertas de Arara Code y vuelve a intentar la actualización.",
   "Open the installer in Finder, drag Arara Code to Applications and choose Replace. Arara Vibes restarts the chat when the new version is in place.": "Abre el instalador en Finder, arrastra Arara Code a Aplicaciones y elige Reemplazar. Arara Vibes reinicia el chat cuando la nueva versión esté en su lugar.",
-  "Open the installer in Finder. Arara Vibes closes so you can drag it to Applications and choose Replace, then reopen it.": "Abre el instalador en Finder. Arara Vibes se cierra para que lo arrastres a Aplicaciones y elijas Reemplazar; después, vuelve a abrirlo."
+  "Open the installer in Finder. Arara Vibes closes so you can drag it to Applications and choose Replace, then reopen it.": "Abre el instalador en Finder. Arara Vibes se cierra para que lo arrastres a Aplicaciones y elijas Reemplazar; después, vuelve a abrirlo.",
+  "Optional: in each panel that opens, turn on Arara Vibes. Full Disk Access lets agents read protected data such as Mail, Messages and Safari. Accessibility and Screen Recording let Arara Desktop control and capture windows, because macOS checks the app that started it.": "Opcional: en cada panel que se abra, activa Arara Vibes. Acceso total al disco permite que los agentes lean datos protegidos, como Mail, Mensajes y Safari. Accesibilidad y Grabación de pantalla permiten que Arara Desktop controle y capture ventanas, porque macOS verifica la app que lo inició.",
+  "Open Full Disk Access": "Abrir Acceso total al disco",
+  "Open Accessibility": "Abrir Accesibilidad",
+  "Open Screen Recording": "Abrir Grabación de pantalla"
 }

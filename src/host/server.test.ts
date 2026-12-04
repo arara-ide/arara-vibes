@@ -1,5 +1,6 @@
 import { afterEach, expect, it } from 'vitest';
 import { startShell } from './server';
+import { macPrivacyUrl } from '../macPrivacy';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -55,6 +56,23 @@ it('routes preferences, update and sign-in link actions through the shell', asyn
   expect(logo.status).toBe(200);
   expect(logo.headers.get('Content-Type')).toBe('image/svg+xml');
   expect(await logo.text()).toBe('<svg/>');
+});
+
+it('opens only known macOS privacy panes through the shell', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'vibes-shell-'));
+  cleanups.push(() => rm(directory, { recursive: true }));
+  await writeFile(join(directory, 'index.html'), '<html>Shell</html>');
+  const opened: unknown[] = [];
+  const shell = await startShell(directory, { locale: 'en', state: () => ({ pinned: true, expanded: true }), run: async () => {}, openMacPrivacy: async pane => { opened.push(macPrivacyUrl(pane)); } });
+  cleanups.push(() => shell.close());
+  const post = (input: unknown) => fetch(new URL('action', shell.url), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) });
+  for (const pane of ['fullDiskAccess', 'accessibility', 'screenCapture']) expect((await post({ action: 'openMacPrivacy', pane })).status).toBe(200);
+  for (const pane of ['Privacy_Camera', 'toString', 'x-apple.systempreferences:', undefined]) expect((await post({ action: 'openMacPrivacy', pane })).status).toBe(400);
+  expect(opened).toEqual([
+    'x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles',
+    'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility',
+    'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture',
+  ]);
 });
 
 it('routes update checks and product selection while rejecting unknown products', async () => {
