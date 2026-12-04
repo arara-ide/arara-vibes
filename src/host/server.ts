@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import type { UpdatesState, UpdateProduct } from '../main/updates';
 import { HostConnection } from './connection';
+import { isMacPrivacyPane, type MacPrivacyPane } from '../macPrivacy';
 import { ACTION_ERROR_HEADER, ShellError, type ShellErrorCode, type ShellReply } from '../transport';
 
 const requestLimit = 24 * 1024 * 1024;
@@ -19,7 +20,7 @@ const actionFailures = new Map<string, ShellErrorCode>([
   ['signIn', 'SIGN_IN_FAILED'], ['copySignInLink', 'SIGN_IN_LINK_FAILED'],
 ]);
 
-export interface ShellActions { run(action: string): Promise<unknown>; state(): { pinned: boolean; expanded: boolean; glass?: boolean; update?: string; updates?: UpdatesState }; locale: string; preferences?(update?: unknown): Promise<unknown>; checkUpdates?(): Promise<unknown>; installUpdate?(product?: UpdateProduct): Promise<unknown>; copyText?(text: string): void; shortcutRecording?(recording: boolean): void; hostEvent?(event: Record<string, unknown>): void }
+export interface ShellActions { run(action: string): Promise<unknown>; state(): { pinned: boolean; expanded: boolean; glass?: boolean; update?: string; updates?: UpdatesState }; locale: string; preferences?(update?: unknown): Promise<unknown>; checkUpdates?(): Promise<unknown>; installUpdate?(product?: UpdateProduct): Promise<unknown>; copyText?(text: string): void; openMacPrivacy?(pane: MacPrivacyPane): Promise<unknown>; shortcutRecording?(recording: boolean): void; hostEvent?(event: Record<string, unknown>): void }
 export async function startShell(directory: string, actions: ShellActions) {
   const secret = randomBytes(24).toString('hex');
   const prefix = `/${secret}/`;
@@ -46,6 +47,11 @@ export async function startShell(directory: string, actions: ShellActions) {
       else if (input.action === 'shortcutRecording' && actions.shortcutRecording) actions.shortcutRecording((input as { recording?: unknown }).recording === true);
       else if (input.action === 'copySignInLink') await connection.copySignInLink();
       else if (input.action === 'copyText' && actions.copyText && typeof input.text === 'string') actions.copyText(input.text);
+      else if (input.action === 'openMacPrivacy' && actions.openMacPrivacy) {
+        const pane = (input as { pane?: unknown }).pane;
+        if (!isMacPrivacyPane(pane)) return rejected(400, 'INVALID_ACTION');
+        await actions.openMacPrivacy(pane);
+      }
       else if (input.action === 'checkUpdates' && actions.checkUpdates) result = await actions.checkUpdates();
       else if (input.action === 'installUpdate' && actions.installUpdate) {
         const product = (input as { product?: unknown }).product;
