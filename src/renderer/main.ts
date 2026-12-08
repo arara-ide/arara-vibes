@@ -646,7 +646,6 @@ bind('expand', async () => {
   finally { delete body.dataset.resizing; }
 });
 bind('hide', () => action('hide'));
-element('loading-recovery').onclick = () => recover();
 bind('retry', async () => {
   element('recover').hidden = true;
   if (!discovering) hostRequested = false;

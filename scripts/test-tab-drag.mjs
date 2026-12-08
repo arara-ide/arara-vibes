@@ -110,7 +110,7 @@ try {
   assert.equal(await panel(1).locator('.tab-overlay').evaluate(node => getComputedStyle(node).cursor), 'wait');
   await page.evaluate(() => window.vibesSplash());
   await page.locator('#loading[data-splash-only]').waitFor();
-  assert.equal(await page.locator('#loading-recovery').isHidden(), true);
+  assert.equal(await page.locator('#loading-recovery').count(), 0);
   await page.locator('#loading[data-off=true]').waitFor({ state: 'attached' });
   assert.equal(await panel(1).getAttribute('aria-busy'), 'true');
   assert.ok(delayedRequest);

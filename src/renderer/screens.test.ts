@@ -1,7 +1,14 @@
+import { readFileSync } from 'node:fs';
 import { expect, it, vi } from 'vitest';
 import { ScreenSwitcher, visibleScreen, type ScreenState } from './screens';
 
 const none = { loading: false, update: false, onboarding: false, recover: false, signin: false };
+
+it('keeps the manual recovery shortcut out of the startup markup', () => {
+  const markup = readFileSync(new URL('./index.html', import.meta.url), 'utf8').replace(/<!--[\s\S]*?-->/g, '');
+  expect(markup).not.toContain('id="loading-recovery"');
+  expect(markup).toContain('id="retry"');
+});
 
 it('shows a single screen by priority and falls back to the chat', () => {
   expect(visibleScreen(none)).toBe('chat');
