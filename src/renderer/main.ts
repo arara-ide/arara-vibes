@@ -207,13 +207,6 @@ async function onboarding() {
   const bar = /Mac/.test(navigator.platform) ? 'Show in the menu bar' : /Win/.test(navigator.platform) ? 'Show in the taskbar' : 'Show in the top bar';
   element('onboarding-bar-label').textContent = t(bar);
   element<HTMLInputElement>('onboarding-login').checked = true; element<HTMLInputElement>('onboarding-bar').checked = preferences.showInBar;
-  element('onboarding-mac').hidden = !/Mac/.test(navigator.platform);
-  for (const pane of screen.querySelectorAll<HTMLButtonElement>('[data-pane]')) pane.onclick = async () => {
-    pane.disabled = true; pane.setAttribute('aria-busy', 'true');
-    try { await action('openMacPrivacy', { pane: pane.dataset.pane }); feedback(); }
-    catch (error) { feedback(error instanceof ActionError ? error.message : actionErrorMessage(), true); }
-    finally { pane.disabled = false; pane.removeAttribute('aria-busy'); }
-  };
   element('loading').dataset.off = 'true'; screen.hidden = false;
   const button = element<HTMLButtonElement>('onboarding-continue');
   await new Promise<void>(done => {

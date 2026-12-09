@@ -1,12 +1,12 @@
 import { codeInstallation } from './installation';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { stageProductionExtension } from '../../scripts/launch.mjs';
 import { createInterface } from 'node:readline';
 
-export interface BackgroundOptions { executable: string; editorExecutable?: string; args?: string[]; editorArgs?: string[]; root?: string; profile?: string; extension?: string; hosts?: string; development?: boolean; sessionFile?: string; noSandbox?: boolean; locale?: string }
+export interface BackgroundOptions { executable: string; editorExecutable?: string; args?: string[]; editorArgs?: string[]; root?: string; profile?: string; extension?: string; hosts?: string; development?: boolean; sessionFile?: string; noSandbox?: boolean; locale?: string; desktop?: string }
 export function codeEnvironment(source: NodeJS.ProcessEnv, development = false, background = false) {
   const env = { ...source };
   for (const key of Object.keys(env)) if (key.startsWith('VSCODE_') || !background && key.startsWith('ARARA_VIBES_') || ['ELECTRON_RUN_AS_NODE', 'NODE_OPTIONS'].includes(key)) delete env[key];
@@ -25,13 +25,14 @@ export function codeLocale(): string | undefined {
   try { return configuredLocale(readFileSync(join(process.env.VSCODE_PORTABLE ?? join(homedir(), '.arara-code'), 'argv.json'), 'utf8')); } catch { return; }
 }
 export const backgroundProfile = () => process.env.ARARA_VIBES_PROFILE ?? join(homedir(), '.arara/vibes/profile');
+export const backgroundRoot = (options: Pick<BackgroundOptions, 'root'>, home = homedir()) => options.root ?? join(home, '.arara', 'workspace');
 export function codeSessionFile(): string {
   const base = process.env.VSCODE_PORTABLE ? join(process.env.VSCODE_PORTABLE, 'user-data') : join(process.platform === 'darwin' ? join(homedir(), 'Library/Application Support') : process.platform === 'win32' ? process.env.APPDATA ?? homedir() : process.env.XDG_CONFIG_HOME ?? join(homedir(), '.config'), 'Arara Code');
   return join(base, 'User/arara-session.json');
 }
 export function backgroundArguments(options: BackgroundOptions): string[] {
-  const environment = { ARARA_VIBES_BACKGROUND: '1', ...(options.locale ? { ARARA_VIBES_LOCALE: options.locale } : {}), ...(options.sessionFile ? { ARARA_VIBES_SESSION_FILE: options.sessionFile } : {}), ...(options.hosts ? { ARARA_VIBES_HOSTS: options.hosts } : {}) };
-  return [...(options.args ?? []), options.root ?? homedir(), '--new-window', '--background-window', ...(options.noSandbox ? ['--no-sandbox'] : []), '--skip-welcome', '--skip-release-notes',
+  const environment = { ARARA_VIBES_BACKGROUND: '1', ...(options.locale ? { ARARA_VIBES_LOCALE: options.locale } : {}), ...(options.sessionFile ? { ARARA_VIBES_SESSION_FILE: options.sessionFile } : {}), ...(options.hosts ? { ARARA_VIBES_HOSTS: options.hosts } : {}), ...(options.desktop ? { ARARA_DESKTOP_EXECUTABLE: options.desktop } : {}) };
+  return [...(options.args ?? []), backgroundRoot(options), '--new-window', '--background-window', '--no-cached-data', ...(options.noSandbox ? ['--no-sandbox'] : []), '--skip-welcome', '--skip-release-notes',
     ...(options.locale ? [`--locale=${options.locale}`] : []),
     '--disable-workspace-trust', '--disable-extension=arara.arara-orchestra', '--disable-extension=arara.arara-bot',
     `--extensionEnvironment=${JSON.stringify(environment)}`,
@@ -82,6 +83,7 @@ export class BackgroundHost {
     if (this.child && this.child.exitCode === null && this.child.signalCode === null) return Promise.resolve();
     this.starting = new Promise<void>((resolve, reject) => {
       const env = codeEnvironment(process.env, this.options.development, true);
+      mkdirSync(backgroundRoot(this.options), { recursive: true, mode: 0o700 });
       const child = spawn(this.options.executable, backgroundArguments(this.options), { env, detached: true, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
       const output = createInterface({ input: child.stdout! });
       output.on('line', line => {

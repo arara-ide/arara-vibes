@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { BackgroundHost, codeEnvironment, backgroundArguments, backgroundRuntime, codeSessionFile, configuredLocale, installedBackgroundExecutable } from './background';
+import { BackgroundHost, codeEnvironment, backgroundArguments, backgroundRoot, backgroundRuntime, codeSessionFile, configuredLocale, installedBackgroundExecutable } from './background';
 
 describe('background host startup', () => {
   it('starts the native host hidden, without loading sibling extensions or passing secrets', () => {
@@ -14,6 +14,33 @@ describe('background host startup', () => {
     expect(environment).toEqual({ ARARA_VIBES_BACKGROUND: '1', ARARA_VIBES_HOSTS: '/hosts' });
     expect(args.join(' ')).not.toMatch(/accessToken|refreshToken|reset|force/);
   });
+
+  it('points the hidden host to the Arara Desktop embedded in the original Arara Code', () => {
+    const args = backgroundArguments({ executable: '/cache/Arara Vibes Host.app/Contents/MacOS/Electron', root: '/w', desktop: '/Applications/Arara Code.app/Contents/Helpers/Arara Desktop.app/Contents/MacOS/arara-desktop' });
+    const environment = JSON.parse(args.find(arg => arg.startsWith('--extensionEnvironment='))!.split('=').slice(1).join('='));
+    expect(environment).toEqual({ ARARA_VIBES_BACKGROUND: '1', ARARA_DESKTOP_EXECUTABLE: '/Applications/Arara Code.app/Contents/Helpers/Arara Desktop.app/Contents/MacOS/arara-desktop' });
+  });
+});
+
+it('opens the hidden host in a dedicated Arara folder, never in the home folder', async () => {
+  const { homedir } = await import('node:os');
+  const { join } = await import('node:path');
+  expect(backgroundRoot({}, '/Users/person')).toBe(join('/Users/person', '.arara', 'workspace'));
+  expect(backgroundRoot({ root: '/explicit' }, '/Users/person')).toBe('/explicit');
+  const args = backgroundArguments({ executable: '/app' });
+  expect(args).toContain(join(homedir(), '.arara', 'workspace'));
+  expect(args).not.toContain(homedir());
+});
+
+it('creates the dedicated folder privately before starting the host', async () => {
+  const { mkdtempSync, statSync, existsSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const root = join(mkdtempSync(join(tmpdir(), 'vibes-root-')), 'nested', 'workspace');
+  const host = new BackgroundHost({ executable: '/missing/arara-code', root });
+  await expect(host.start()).rejects.toThrow();
+  expect(existsSync(root)).toBe(true);
+  if (process.platform !== 'win32') expect(statSync(root).mode & 0o777).toBe(0o700);
 });
 
 it('passes the same locale to the background host', () => {
@@ -102,7 +129,7 @@ it('starts once and stops only its own process, without trusting an old PID file
   writeFileSync(fixture, `require('node:fs').writeFileSync(${JSON.stringify(ready)}, JSON.stringify({pid:process.pid, portable:process.env.VSCODE_PORTABLE, hook:process.env.VSCODE_IPC_HOOK_CLI})); setInterval(()=>{},1000);`);
   vi.stubEnv('VSCODE_PORTABLE', root);
   vi.stubEnv('VSCODE_IPC_HOOK_CLI', 'editor.sock');
-  const host = new BackgroundHost({ executable: process.execPath, args: [fixture], profile: root });
+  const host = new BackgroundHost({ executable: process.execPath, args: [fixture], profile: root, root: join(root, 'workspace') });
   try {
     await Promise.all([host.start(), host.start()]);
     await vi.waitFor(() => expect(existsSync(ready)).toBe(true));
@@ -118,7 +145,10 @@ it('starts once and stops only its own process, without trusting an old PID file
 });
 
 it('reports a spawn failure and permits another attempt', async () => {
-  const host = new BackgroundHost({ executable: '/missing/arara-code' });
+  const { mkdtempSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const host = new BackgroundHost({ executable: '/missing/arara-code', root: join(mkdtempSync(join(tmpdir(), 'vibes-missing-')), 'workspace') });
   await expect(host.start()).rejects.toThrow();
   await expect(host.start()).rejects.toThrow();
   await host.stop();

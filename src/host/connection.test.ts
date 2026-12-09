@@ -30,7 +30,7 @@ describe('IDE discovery and transport', () => {
     const hosts = await connection.discover();
     expect(hosts).toHaveLength(1);
     expect(JSON.stringify(hosts)).not.toContain(token);
-    await connection.connect(hosts[0].id);
+    await expect(connection.connect(hosts[0].id)).resolves.toBe(process.pid);
     await expect.poll(() => events).toEqual([{ type: 'hello' }, { type: 'event' }]);
     await connection.send({ type: 'open', surface: 'test' });
     expect(inputs).toEqual([{ type: 'open', surface: 'test' }]);
