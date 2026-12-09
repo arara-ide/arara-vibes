@@ -8,11 +8,12 @@ app.setPath('userData', process.argv[3]);
 void app.whenReady().then(async () => {
   let attempts = 0;
   let started = 0;
+  const startup = Promise.withResolvers<void>();
   const locale = normalizeLocale(process.env.ARARA_VIBES_TEST_LOCALE);
   const startingText = { en: 'Starting Arara…', pt: 'Iniciando o Arara…', es: 'Iniciando Arara…' };
   const server = await startShell(process.argv[2], {
     locale, state: () => ({ pinned: true, expanded: true }),
-    run: async action => { if (action === 'startHost') started++; },
+    run: async action => { if (action === 'startHost' && ++started === 1) await startup.promise; },
     preferences: async update => {
       if (update !== undefined && ++attempts === 1) throw new Error('Startup registration failed');
       return { ...defaultPreferences, ...(update as object ?? {}) };
@@ -37,7 +38,8 @@ void app.whenReady().then(async () => {
     assert.equal(attempts, 2);
     await until("document.documentElement.dataset.screen === 'loading'");
     assert.equal(await evaluate("document.querySelector('#loading [role=status]')?.textContent"), startingText[locale]);
-    await evaluate("document.getElementById('loading-recovery').click()");
+    assert.equal(await evaluate("document.getElementById('loading-recovery')"), null);
+    startup.reject(new Error('Startup failed'));
     await until("document.activeElement.id === 'retry'");
     assert.equal(await evaluate("getComputedStyle(document.getElementById('history')).cursor"), 'default');
     await evaluate("document.getElementById('retry').click()");

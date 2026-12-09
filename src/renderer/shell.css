@@ -110,8 +110,7 @@ html[data-mac="true"] .glass-menu { background: var(--vibes-menu-background); -w
 #signin { z-index: 20; }
 :is(html[data-screen="loading"] #loading, html[data-screen="update"] #update, html[data-screen="onboarding"] #onboarding, html[data-screen="recover"] #recover, html[data-screen="signin"] #signin) { visibility: visible; opacity: 1; pointer-events: auto; transition: opacity var(--dur-base) var(--ease-out), visibility 0s; }
 html[data-screen="loading"] #loading { pointer-events: none; }
-html[data-screen-target="loading"][data-screen="loading"] #loading-recovery { pointer-events: auto; }
-#loading[data-splash-only] :is([role="status"], #loading-recovery) { display: none; }
+#loading[data-splash-only] [role="status"] { display: none; }
 html[data-motion="off"] #loading-logo { content: url("logo.svg"); }
 .surface-frame { opacity: 0; pointer-events: none; transition: opacity var(--dur-base) var(--ease-out); }
 html[data-screen="chat"] .surface-frame { opacity: 1; pointer-events: auto; }
