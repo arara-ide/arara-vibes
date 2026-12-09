@@ -11,5 +11,6 @@ export interface CompanionModule {
   macAppPids(bundle: string): Promise<number[]>;
   MAC_GATEKEEPER_REJECTED: string;
   prepareCompanion(product: string, options?: CompanionOptions): Promise<string>;
+  pruneInstalledMacCompanion(product: string, version: string, root: string): Promise<void>;
 }
 export const companion = (directory: string): CompanionModule => createRequire(join(directory, 'main.cjs'))('./companion.cjs') as CompanionModule;

@@ -1,6 +1,5 @@
 import { registerShellBridge } from './bridge';
 import { app, BrowserWindow, clipboard, globalShortcut, Menu, powerSaveBlocker, Tray, nativeImage, screen, shell } from 'electron';
-import { macPrivacyUrl } from '../macPrivacy';
 import { join, resolve } from 'node:path';
 import { appendFileSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -13,7 +12,7 @@ import { showNativePrompt } from './nativePrompt';
 import { updateCode } from './codeUpdate';
 import { codeInstallation } from '../host/installation';
 import { BackgroundHost, backgroundRuntime, prepareBackgroundRuntime } from '../host/background';
-import { prepareMacBackgroundRuntime } from '../host/macBackground';
+import { prepareMacBackgroundRuntime, pruneMacBackgroundRuntime } from '../host/macBackground';
 import { updateCheckInterval, debInstallCommand, installPreparedUpdate } from './update';
 import { defaultShortcut, loadPreferences, normalizePreferences, resolveLanguage, savePreferences, loginCommand, setMacAutostart, setLinuxAutostart, type Preferences } from './preferences';
 import { APP_ICON, TRAY_ASSETS } from './tray';
@@ -120,6 +119,7 @@ function shortcutRecording(recording: boolean) {
 }
 let updates: Updates;
 let codeUpdating = false;
+let runtimeCleanup: { host: BackgroundHost; run(pid: number): Promise<boolean>; running?: boolean } | undefined;
 async function openCodePids() {
   const bundle = process.platform === 'darwin' ? installation()?.location : undefined;
   if (!bundle) return [];
@@ -167,19 +167,31 @@ async function installCodeUpdate(file: string, version: string) {
   } finally { codeUpdating = false; }
 }
 function createUpdates() {
+  const updatesDirectory = join(app.getPath('userData'), 'updates');
+  const updatesRoot = (product: UpdateProduct) => join(updatesDirectory, product);
+  const prune = async (product: UpdateProduct, version?: string) => {
+    if (process.platform !== 'darwin' || !version) return;
+    for (const root of [updatesRoot(product), updatesDirectory]) {
+      await runtime.pruneInstalledMacCompanion(product, version, root).catch(error => console.warn('[Vibes] Installer cache cleanup failed:', error));
+    }
+  };
   return new Updates({
     current: async product => {
-      if (product === 'arara-vibes') return { version: app.getVersion(), development: !app.isPackaged, store: process.platform === 'win32' };
+      if (product === 'arara-vibes') {
+        if (app.isPackaged) await prune(product, app.getVersion());
+        return { version: app.getVersion(), development: !app.isPackaged, store: process.platform === 'win32' };
+      }
       const options = backgroundRuntime(__dirname, installedCode());
       const current = installation();
       if (options?.development) return { development: true };
       if (installedCode() && !current) throw new Error('Installed application metadata unavailable');
+      await prune(product, current?.product.version);
       return { version: current?.product.version, store: process.platform === 'win32' };
     },
     openStore: product => shell.openExternal(runtime.storeUri(product)),
     confirm: process.platform === 'darwin' ? async plan => showNativePrompt(live(), macUpdatePrompt(plan, plan.some(item => item.product === 'arara-code') && (await openCodePids()).length > 0)) : undefined,
     latest: product => runtime.latestCompanion(product, updateOptions(product)),
-    download: (product, version) => runtime.prepareCompanion(product, { ...updateOptions(product), version, root: join(app.getPath('userData'), 'updates', product, version) }),
+    download: (product, version) => runtime.prepareCompanion(product, { ...updateOptions(product), version, root: join(updatesRoot(product), version) }),
     install: async (product, file, version) => {
       if (product === 'arara-code') return installCodeUpdate(file, version);
       return installPreparedUpdate(file, { platform: process.platform, appRoot: process.execPath, pid: process.pid, appImage: process.env.APPIMAGE, installAppImage: (...args) => runtime.installAppImage(...args), installMacDmg: (file, product, options) => installMac(file, product as UpdateProduct, options), openPath: file => shell.openPath(file), quit: () => app.quit() });
@@ -236,10 +248,12 @@ async function run(action: string) {
         }
         if (!options) throw new ShellError('CODE_REQUIRED');
         const prepared = await prepareBackgroundRuntime(options);
-        const isolated = await prepareMacBackgroundRuntime(prepared, join(app.getPath('userData'), 'runtime/mac-host'));
+        const cache = join(app.getPath('userData'), 'runtime/mac-host');
+        const isolated = await prepareMacBackgroundRuntime(prepared, cache);
         if (integration) process.stdout.write(`Background runtime prepared: ${isolated.executable}\n`);
         if (abort.signal.aborted || codeUpdating) return;
         background = new BackgroundHost(isolated, integration ? output => process.stdout.write(output) : undefined);
+        runtimeCleanup = { host: background, run: pid => pruneMacBackgroundRuntime(isolated, cache, pid) };
       }
       if (!abort.signal.aborted && !codeUpdating) await background.start();
       if ((quitting || abort.signal.aborted) && background) { await background.stop().catch(() => undefined); background = undefined; }
@@ -258,7 +272,14 @@ else {
     const locale = resolveLanguage(preferences.language, app.getLocale());
     setLocale(locale);
     updates = createUpdates();
-    server = await startShell(__dirname, { run, state: () => ({ pinned, expanded, glass, updates: updates.state() }), locale, preferences: updatePreferences, checkUpdates: () => updates.check(), installUpdate: product => updates.update(product), copyText: text => clipboard.writeText(text), openMacPrivacy: pane => process.platform === 'darwin' ? shell.openExternal(macPrivacyUrl(pane)) : Promise.resolve(), shortcutRecording, hostEvent: event => {
+    server = await startShell(__dirname, { run, state: () => ({ pinned, expanded, glass, updates: updates.state() }), locale, preferences: updatePreferences, checkUpdates: () => updates.check(), installUpdate: product => updates.update(product), copyText: text => clipboard.writeText(text), shortcutRecording, hostConnected: pid => {
+      const cleanup = runtimeCleanup;
+      if (!cleanup || cleanup.host !== background || !background.pid || cleanup.running) return;
+      cleanup.running = true;
+      void cleanup.run(pid).then(done => { if (done && runtimeCleanup === cleanup) runtimeCleanup = undefined; })
+        .catch(error => console.warn('[Vibes] Host cache cleanup failed:', error))
+        .finally(() => { cleanup.running = false; });
+    }, hostEvent: event => {
       if (event.type === 'keepAwake') setSleepBlocker(event.enabled === true);
       if (event.type === 'disconnected') setSleepBlocker(false);
     } });

@@ -51,6 +51,7 @@ export class HostConnection {
     if (this.controller !== controller) { controller.abort(); return; }
     if (!response.ok || !response.body) { this.disconnect(); throw new ShellError('HOST_UNAVAILABLE'); }
     void this.read(response.body, controller);
+    return host.pid;
   }
   private async read(stream: ReadableStream<Uint8Array>, controller: AbortController) {
     try {

@@ -14,22 +14,54 @@ const scratch = mkdtempSync(join(process.platform === 'darwin' ? '/tmp' : tmpdir
 const home = join(scratch, 'home');
 const workspace = join(scratch, 'workspace');
 const appProfile = join(scratch, 'vibes');
+const hostDirectory = join(scratch, 'hosts');
+const hostProfile = join(scratch, 'host-profile');
+const obsolete = 'b'.repeat(64);
+const obsoleteHost = join(appProfile, 'runtime', 'mac-host', obsolete);
+const obsoleteCache = join(hostProfile, 'CachedData');
 for (const directory of [home, workspace, appProfile]) mkdirSync(directory, { recursive: true });
+if (process.platform === 'darwin') {
+  for (const directory of [obsoleteHost, obsoleteCache, join(hostProfile, 'User')]) mkdirSync(directory, { recursive: true });
+  writeFileSync(join(obsoleteHost, 'identity'), obsolete);
+  writeFileSync(join(obsoleteCache, 'old-cache'), 'compiled code');
+  writeFileSync(join(hostProfile, 'User', 'fixture.state'), 'user data');
+}
 writeFileSync(join(appProfile, 'preferences.json'), JSON.stringify({ onboarded: true, launchAtLogin: false, showInBar: false }));
 const base = { ...process.env, HOME: home, USERPROFILE: home, APPDATA: join(home, 'config'), XDG_CONFIG_HOME: join(home, 'config'), XDG_CACHE_HOME: join(home, 'cache'), XDG_DATA_HOME: join(home, 'data'), ARARA_DISABLE_COMPANION_DOWNLOAD: '1', ARARA_VIBES_DISABLE_UPDATES: '1', VSCODE_DEV: '1' };
 for (const key of ['ELECTRON_RUN_AS_NODE', 'NODE_OPTIONS', 'VSCODE_PORTABLE', 'VSCODE_IPC_HOOK_CLI', 'ARARA_VIBES_BACKGROUND', 'ARARA_CODE_EXECUTABLE', 'ARARA_CODE_ARGS', 'ARARA_AI_EXTENSION_PATH']) delete base[key];
+function publishFixtureHost(directory) {
+  const { createServer } = require('node:http');
+  const { randomBytes } = require('node:crypto');
+  const { mkdirSync, writeFileSync } = require('node:fs');
+  const { join } = require('node:path');
+  const token = randomBytes(32).toString('hex');
+  const server = createServer((request, response) => {
+    if (request.headers.authorization !== `Bearer ${token}`) return response.writeHead(401).end();
+    if (request.url === '/status') return response.end(JSON.stringify({ protocol: 1, workspace: 'Fixture', locale: 'en', allowed: true, signedIn: false, background: true, theme: {}, logo: '' }));
+    if (request.url === '/events') return response.writeHead(200, { 'Content-Type': 'text/event-stream' }).write('data: {"type":"keepAwake","enabled":false}\n\n');
+    return response.writeHead(204).end();
+  });
+  server.listen(0, '127.0.0.1', () => {
+    mkdirSync(directory, { recursive: true });
+    writeFileSync(join(directory, 'fixture.json'), JSON.stringify({ protocol: 1, pid: process.pid, token, port: server.address().port }), { mode: 0o600 });
+  });
+}
 const probe = name => {
   const entry = join(scratch, `${name}.cjs`);
   writeFileSync(entry, `const {app}=require('electron');const fs=require('node:fs');const records=[];const save=()=>fs.writeFileSync(${JSON.stringify(join(scratch, `${name}.json`))},JSON.stringify({pid:process.pid,dock:process.platform==='darwin'?app.dock.isVisible():null,windows:records}));app.on('browser-window-created',(_event,window)=>{const record={visible:window.isVisible(),focused:window.isFocused()};records.push(record);save();window.on('show',()=>{record.visible=true;save()});window.on('focus',()=>{record.focused=true;save()})});${name === 'activation-background' ? `setInterval(()=>{if(fs.existsSync(${JSON.stringify(join(scratch, 'activate'))})){fs.unlinkSync(${JSON.stringify(join(scratch, 'activate'))});app.emit('activate',{},false)}},50);` : ''}require(${JSON.stringify(join(source, 'out/main.js'))});`);
   return entry;
 };
 const backgroundEntry = probe('background');
+if (process.platform === 'darwin') {
+  const entry = readFileSync(backgroundEntry, 'utf8');
+  writeFileSync(backgroundEntry, `(${publishFixtureHost})(${JSON.stringify(hostDirectory)});\n${entry}`);
+}
 const editorEntry = probe('editor');
 const quit = join(scratch, 'quit');
 const harness = join(scratch, 'vibes.cjs');
 writeFileSync(harness, `const {app}=require('electron');const fs=require('node:fs');app.setPath('userData',${JSON.stringify(appProfile)});const timer=setInterval(()=>{if(fs.existsSync(${JSON.stringify(quit)})){clearInterval(timer);app.quit();setImmediate(()=>app.quit())}},50);require(${JSON.stringify(join(root, 'dist/main.cjs'))});`);
 const args = ['--disable-extensions', '--password-store=basic', ...(process.platform === 'darwin' ? ['--use-mock-keychain'] : []), `--extensions-dir=${join(scratch, 'extensions')}`];
-const env = { ...base, ARARA_CODE_EXECUTABLE: executable, ARARA_CODE_ARGS: JSON.stringify([backgroundEntry, ...args]), ARARA_CODE_DEVELOPMENT: '1', ARARA_VIBES_ROOT: workspace, ARARA_VIBES_PROFILE: join(scratch, 'host-profile'), ARARA_VIBES_HOSTS: join(scratch, 'hosts') };
+const env = { ...base, ARARA_CODE_EXECUTABLE: executable, ARARA_CODE_ARGS: JSON.stringify([backgroundEntry, ...args]), ARARA_CODE_DEVELOPMENT: '1', ARARA_VIBES_ROOT: workspace, ARARA_VIBES_PROFILE: hostProfile, ARARA_VIBES_HOSTS: hostDirectory };
 const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const wait = async (predicate, message, timeout = 30000) => {
   const deadline = Date.now() + timeout;
@@ -68,7 +100,12 @@ try {
   for (const stream of [vibes.stdout, vibes.stderr]) stream.on('data', chunk => { output += chunk; });
   await wait(() => { if (vibes.exitCode !== null) throw new Error(output); return state('background')?.windows.length; }, 'Vibes did not start its native host');
   assert.ok(state('background').windows.every(window => !window.visible && !window.focused));
-  if (process.platform === 'darwin') assert.equal(state('background').dock, false, 'The background host must stay out of the Dock');
+  if (process.platform === 'darwin') {
+    assert.equal(state('background').dock, false, 'The background host must stay out of the Dock');
+    await wait(() => !existsSync(obsoleteHost) && !existsSync(obsoleteCache), 'Connecting to the background host did not clear obsolete data');
+    assert.equal(readFileSync(join(hostProfile, 'User', 'fixture.state'), 'utf8'), 'user data');
+    process.stdout.write('PASS: Vibes clears old runtime data after authenticated connection and preserves the user profile\n');
+  }
   const backgroundPid = state('background').pid;
   editor = spawn(executable, [editorEntry, workspace, '--new-window', '--no-sandbox', '--skip-welcome', '--skip-release-notes', ...args, `--user-data-dir=${join(scratch, 'editor-profile')}`], { env: base, stdio: 'ignore' });
   await wait(() => state('editor')?.windows.some(window => window.visible), 'Arara Code could not open beside Vibes');
