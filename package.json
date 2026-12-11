@@ -2,7 +2,7 @@
   "name": "arara-vibes",
   "version": "0.1.0",
   "description": "Floating AI desktop companion powered by Arara AI",
-  "author": "Arara <contato@arara.code.app.br>",
+  "author": "Arara <contato@code.app.br>",
   "license": "Apache-2.0",
   "main": "dist/main.cjs",
   "type": "module",
@@ -78,7 +78,7 @@
       "icon": "build/icon.ico"
     },
     "linux": {
-      "maintainer": "Arara <contato@arara.code.app.br>",
+      "maintainer": "Arara <contato@code.app.br>",
       "target": [
         "AppImage",
         "deb"
@@ -100,5 +100,5 @@
   "optionalDependencies": {
     "electron-liquid-glass": "^1.1.1"
   },
-  "homepage": "https://arara.code.app.br"
+  "homepage": "https://code.app.br"
 }
