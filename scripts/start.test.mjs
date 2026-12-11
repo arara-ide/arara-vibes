@@ -21,7 +21,7 @@ test('production uses the same environment provider as dev.sh while linking the 
     const staged = JSON.parse(await readFile(join(destination, 'package.json'), 'utf8'));
     assert.equal(staged.araraEnvironment, 'production');
     assert.equal(staged.contributes.configuration.properties['arara.apiUrl'].default, 'https://api.code.app.br');
-    assert.equal(staged.contributes.configuration.properties['arara.webUrl'].default, 'https://arara.code.app.br');
+    assert.equal(staged.contributes.configuration.properties['arara.webUrl'].default, 'https://code.app.br');
     assert.equal(await realpath(join(destination, 'media')), await realpath(join(source, 'media')));
     assert.equal(JSON.parse(await readFile(join(source, 'package.json'), 'utf8')).araraEnvironment, undefined);
     await stageProductionExtension(source, destination, join(code, 'scripts/apply-environment.cjs'));
