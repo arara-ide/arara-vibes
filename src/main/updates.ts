@@ -3,13 +3,13 @@ import { newerVersion, isCurrentVersion, validVersion } from './update';
 export const UPDATE_PRODUCTS = ['arara-code', 'arara-vibes'] as const;
 export type UpdateProduct = typeof UPDATE_PRODUCTS[number];
 export type UpdateStatus = 'checking' | 'current' | 'available' | 'store' | 'downloading' | 'ready' | 'installing' | 'restarting' | 'error' | 'development';
-export type UpdateFailureReason = 'migration' | 'gatekeeper' | 'open';
+export type UpdateFailureReason = 'incompatible' | 'migration' | 'gatekeeper' | 'open';
 export class UpdateFailure extends Error { constructor(readonly reason: UpdateFailureReason) { super(reason); } }
-export interface ProductUpdate { product: UpdateProduct; current?: string; latest?: string; store?: boolean; status: UpdateStatus; error?: 'check' | 'install' | UpdateFailureReason; command?: string }
+export interface ProductUpdate { product: UpdateProduct; current?: string; compatible?: boolean; latest?: string; store?: boolean; status: UpdateStatus; error?: 'check' | 'install' | UpdateFailureReason; command?: string }
 export interface PlannedUpdate { product: UpdateProduct; version: string }
 export interface UpdatesState { products: ProductUpdate[]; busy: boolean }
 interface UpdateDependencies {
-  current(product: UpdateProduct): Promise<{ version?: string; development?: boolean; store?: boolean }>;
+  current(product: UpdateProduct): Promise<{ version?: string; compatible?: boolean; manual?: boolean; development?: boolean; store?: boolean }>;
   openStore?(product: UpdateProduct): Promise<void>;
   latest(product: UpdateProduct): Promise<string>;
   download(product: UpdateProduct, version: string): Promise<string>;
@@ -34,11 +34,20 @@ export class Updates {
     this.set(product, { status: 'checking', error: undefined, command: undefined });
     try {
       const current = await this.deps.current(product);
-      this.set(product, { store: current.store });
+      this.set(product, { store: current.store, current: current.version, compatible: current.compatible, latest: undefined });
+      if (current.manual) {
+        this.set(product, current.compatible ? { status: 'current' } : { status: 'error', error: 'incompatible' });
+        return;
+      }
       if (current.development) { this.set(product, { current: current.version, latest: undefined, status: 'development', command: undefined }); return; }
       const latest = await this.deps.latest(product);
       if (!validVersion(latest) || (current.version && !validVersion(current.version))) throw new Error('Invalid update version');
-      this.set(product, { current: current.version, latest, status: !current.version || newerVersion(latest, current.version) ? 'available' : 'current', command: undefined });
+      const required = current.compatible === false;
+      if (required && (!newerVersion(latest, '0.1.2') || (current.version && newerVersion(current.version, latest)))) {
+        this.set(product, { status: 'error', error: 'incompatible' });
+        return;
+      }
+      this.set(product, { latest, status: required || !current.version || newerVersion(latest, current.version) ? 'available' : 'current' });
     } catch { this.set(product, { status: 'error', error: 'check', command: undefined }); }
   }
   private run(work: () => Promise<void>) {
@@ -54,8 +63,9 @@ export class Updates {
       const selected = product === 'arara-code' ? ['arara-code'] as const : UPDATE_PRODUCTS;
       const files = new Map<UpdateProduct, string>();
       const items = selected.map(name => this.item(name));
+      if (items.some(item => !item.store && item.status === 'error')) return;
       const plan = items.flatMap(item => !item.store && item.status === 'available' && item.latest ? [{ product: item.product, version: item.latest }] : []);
-      if (plan.length && this.deps.confirm && !items.some(item => !item.store && item.status === 'error') && !await this.deps.confirm(plan)) return;
+      if (plan.length && this.deps.confirm && !await this.deps.confirm(plan)) return;
       for (const name of selected) {
         const item = this.item(name);
         if (item.store && (item.status === 'available' || item.status === 'error')) {
@@ -77,11 +87,16 @@ export class Updates {
         this.set(name, { status: 'installing' });
         try {
           const command = await this.deps.install(name, file, item.latest!);
-          if (typeof command === 'string') { this.set(name, { status: 'ready', command, error: undefined }); continue; }
+          if (typeof command === 'string') {
+            this.set(name, { status: 'ready', command, error: undefined });
+            if (item.compatible === false) return;
+            continue;
+          }
           if (name === 'arara-vibes') { this.set(name, { status: 'restarting' }); continue; }
           const current = await this.deps.current(name);
+          if (current.compatible === false) throw new UpdateFailure('incompatible');
           if (!isCurrentVersion(item.latest!, current.version)) throw new Error('Installed version did not change');
-          this.set(name, { current: current.version, status: 'current', error: undefined, command: undefined });
+          this.set(name, { current: current.version, compatible: current.compatible, status: 'current', error: undefined, command: undefined });
         } catch (error) { this.set(name, { status: 'error', error: error instanceof UpdateFailure ? error.reason : 'install' }); return; }
       }
     });

@@ -19,6 +19,8 @@
     "test:input:mac": "node scripts/test-mac-input.mjs",
     "test:autostart:mac": "node scripts/test-macos-autostart.mjs",
     "test:autostart:runtime": "node scripts/test-login-runtime.mjs",
+    "test:updates:rust": "node scripts/test-rust-update.mjs",
+    "test:host:rust": "node scripts/test-rust-host.mjs",
     "test:lifecycle": "node scripts/test-lifecycle.mjs",
     "test:host:mac": "node scripts/test-macos-host-identity.mjs",
     "test:tabs": "node scripts/test-tab-drag.mjs",
