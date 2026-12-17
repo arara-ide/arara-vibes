@@ -2,7 +2,7 @@ import { expect, it, vi } from 'vitest';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { codeInstallation } from './installation';
+import { codeInstallation, companionProduct, windowsRustCode } from './installation';
 
 vi.mock('node:fs', async importOriginal => {
   const original = await importOriginal<typeof import('node:fs')>();
@@ -50,4 +50,34 @@ it('reads Windows Store metadata when canonicalizing its protected parent is for
     expect(canonicalize).not.toHaveBeenCalled();
     expect(codeInstallation(join(root, 'missing.exe'), 'win32')).toBeUndefined();
   } finally { canonicalize.mockRestore(); rmSync(root, { recursive: true, force: true }); }
+});
+
+it('routes only editor downloads to the Rust release and selects its Linux package', () => {
+  expect(companionProduct('arara-code')).toBe('arara-code-rs');
+  expect(companionProduct('arara-vibes')).toBe('arara-vibes');
+  const root = mkdtempSync(join(tmpdir(), 'vibes-rs-'));
+  try {
+    const executable = join(root, 'arara-code-rs');
+    mkdirSync(join(root, 'resources/app'), { recursive: true });
+    writeFileSync(executable, '');
+    writeFileSync(join(root, 'resources/app/product.json'), JSON.stringify({ applicationName: 'arara-code-rs' }));
+    expect(codeInstallation(executable, 'linux')?.format).toBe('deb');
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+it('discovers manual RS installations for Windows without selecting conventional Code', () => {
+  const root = mkdtempSync(join(tmpdir(), 'vibes-win-rs-'));
+  try {
+    const env = { ProgramFiles: join(root, 'system'), LOCALAPPDATA: join(root, 'user') };
+    const user = join(env.LOCALAPPDATA, 'Programs/arara-code-rs');
+    const system = join(env.ProgramFiles, 'Arara Code RS');
+    mkdirSync(user, { recursive: true });
+    mkdirSync(system, { recursive: true });
+    writeFileSync(join(system, 'Arara Code.exe'), '');
+    expect(windowsRustCode(env)).toBeUndefined();
+    writeFileSync(join(system, 'arara-code-rs.exe'), '');
+    expect(windowsRustCode(env)).toBe(join(system, 'arara-code-rs.exe'));
+    writeFileSync(join(user, 'arara-code-rs.exe'), '');
+    expect(windowsRustCode(env)).toBe(join(user, 'arara-code-rs.exe'));
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });

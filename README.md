@@ -2,7 +2,7 @@
 
 Um chat flutuante do Arara Code que fica por cima dos outros aplicativos. Ele abre direto na conversa e usa o mesmo login da IDE. Se você não estiver logado, aparece o botão Entrar.
 
-O Vibes abre o Arara Code escondido, em segundo plano, na sua pasta pessoal. Você não precisa escolher pasta nem ver o editor. A IA, as ferramentas, as permissões, os navegadores e o Obsidian são os mesmos do Arara AI instalado. Este pacote tem só a janela do chat e a conexão com a IDE.
+O Vibes abre o Arara Code RS em segundo plano na pasta `~/.arara/workspace`. Você não precisa escolher pasta nem ver o editor. A IA, as ferramentas, as permissões, os navegadores e o Obsidian são os mesmos do Arara AI instalado. Este pacote tem só a janela do chat e a conexão com a IDE.
 
 ## Atalhos
 
@@ -14,19 +14,21 @@ Fixar e recolher a janela não apagam a conversa.
 
 ## Atualizações
 
-Clique no botão de atualizar no topo, ou em **Verificar atualizações** na bandeja. A tela mostra a versão instalada e a disponível do Arara Code e do Arara Vibes. O Vibes procura atualizações sozinho a cada 5 minutos.
+Clique no botão de atualizar no topo, ou em **Verificar atualizações** na bandeja. A tela mostra a versão instalada e a disponível do Arara Code RS e do Arara Vibes. O Vibes verifica as atualizações a cada 20 minutos no macOS e no Linux e a cada hora no Windows.
 
-**Atualizar tudo** atualiza primeiro o Code e depois o Vibes. Se der erro, a mensagem continua na tela e você pode tentar de novo.
+O Vibes precisa do Arara Code RS com suporte ao modo oculto, presente a partir da versão 0.1.3. O Arara Code convencional pode permanecer instalado.
 
-No macOS, o Code é trocado sem abrir o editor. Se outra janela do Code estiver aberta, ou faltar permissão, a atualização não acontece e o Vibes continua funcionando.
+- Se o RS estiver ausente ou for incompatível, abra **Atualizações** e instale o RS. No macOS, confirme o pedido. No Linux, execute o comando de instalação do pacote e verifique as atualizações novamente.
+- Se o RS já for compatível, o Vibes usa a instalação existente e oferece atualização quando houver uma versão mais nova.
+- Se uma atualização do Vibes exigir a instalação do RS, o aplicativo verifica primeiro o RS. Se o download falhar ou você cancelar a instalação, tente novamente em **Atualizações**.
 
-Na primeira vez que você abre o Vibes, ele baixa em segundo plano o app que estiver faltando. Os downloads vêm das releases oficiais e são conferidos com SHA-256.
+No macOS, salve seu trabalho e feche o editor RS quando solicitado. O Vibes reinicia o host em segundo plano após a troca. No Windows, o serviço de atualizações ainda não oferece o RS. Use o build local ou uma instalação manual do RS em `Arara Code RS` ou `arara-code-rs` dentro de `Program Files` ou `%LOCALAPPDATA%/Programs`.
 
 ## Desenvolvimento
 
 Branches: `development` para o dia a dia, `main` para a versão estável.
 
-Você precisa dos repositórios `arara-ai` e `arara-code` na mesma pasta, já preparados:
+Prepare `arara-ai`, `arara-code-rs` e `arara-code` ao lado do Vibes. O último fornece os scripts compartilhados de ambiente e atualização. Compile o RS com o patch `0153-background-window` antes de iniciar o Vibes.
 
 ```bash
 npm ci
@@ -37,7 +39,7 @@ npm start
 
 O `npm start` já usa `--no-sandbox --production`.
 
-Em dev, o Vibes usa a IDE de `../arara-code/.work/vscodium/vscode`, com o patch `0043-background-window.patch` aplicado. A versão instalada precisa ter `companionHostVersion: 1`. Se for mais antiga, atualize o Arara Code. O perfil de dev fica em `~/.arara/vibes/profile`.
+O Vibes procura `rscode` em `../arara-code-rs/.work/rscode/native/target/debug` e depois em `release`. Para escolher outro binário, defina `ARARA_RS_BINARY`. O host carrega o Arara AI compilado e usa `~/.arara/vibes/profile`. A versão instalada precisa declarar `companionHostVersion: 1`.
 
 ## Testes
 
@@ -48,11 +50,14 @@ npm test
 npm run check:i18n
 npm run build
 npm run test:smoke
+npm run test:host:rust
 npm run test:updates
 node ../arara-ai/scripts/test-vibes-ide.cjs --app
 ```
 
-O último comando abre a IDE e o Vibes de verdade, com perfis temporários e uma IA simulada. Nenhuma conta real é usada.
+O teste `test:host:rust` conecta o toolkit ao RS e verifica o catálogo. No macOS, também verifica a ausência de janela e ícone no Dock. O último comando usa um executável explícito para testar a IDE Electron e o Vibes de verdade, com perfis temporários e uma IA simulada. Nenhuma conta real é usada.
+
+No macOS, rode `npm run test:updates:rust -- "<novo.dmg>" "<RS anterior.app>" <versão> ["<RS compatível anterior.app>"]` com arquivos locais. O teste instala apenas em uma pasta temporária, simula as respostas do catálogo e do diálogo e verifica o cancelamento, a reconexão e a reabertura. O último argumento acrescenta o caso de atualização com o host em execução.
 
 Para ver no navegador do Arara Code:
 

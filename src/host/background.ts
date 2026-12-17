@@ -1,12 +1,12 @@
-import { codeInstallation } from './installation';
+import { codeInstallation, rustProduct } from './installation';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { stageProductionExtension } from '../../scripts/launch.mjs';
 import { createInterface } from 'node:readline';
 
-export interface BackgroundOptions { executable: string; editorExecutable?: string; args?: string[]; editorArgs?: string[]; root?: string; profile?: string; extension?: string; hosts?: string; development?: boolean; sessionFile?: string; noSandbox?: boolean; locale?: string; desktop?: string }
+export interface BackgroundOptions { executable: string; rust?: boolean; editorExecutable?: string; args?: string[]; editorArgs?: string[]; root?: string; profile?: string; extension?: string; hosts?: string; development?: boolean; sessionFile?: string; noSandbox?: boolean; locale?: string; desktop?: string }
 export function codeEnvironment(source: NodeJS.ProcessEnv, development = false, background = false) {
   const env = { ...source };
   for (const key of Object.keys(env)) if (key.startsWith('VSCODE_') || !background && key.startsWith('ARARA_VIBES_') || ['ELECTRON_RUN_AS_NODE', 'NODE_OPTIONS'].includes(key)) delete env[key];
@@ -32,11 +32,13 @@ export function codeSessionFile(): string {
 }
 export function backgroundArguments(options: BackgroundOptions): string[] {
   const environment = { ARARA_VIBES_BACKGROUND: '1', ...(options.locale ? { ARARA_VIBES_LOCALE: options.locale } : {}), ...(options.sessionFile ? { ARARA_VIBES_SESSION_FILE: options.sessionFile } : {}), ...(options.hosts ? { ARARA_VIBES_HOSTS: options.hosts } : {}), ...(options.desktop ? { ARARA_DESKTOP_EXECUTABLE: options.desktop } : {}) };
-  return [...(options.args ?? []), backgroundRoot(options), '--new-window', '--background-window', '--no-cached-data', ...(options.noSandbox ? ['--no-sandbox'] : []), '--skip-welcome', '--skip-release-notes',
-    ...(options.locale ? [`--locale=${options.locale}`] : []),
+  const profile = options.profile ?? backgroundProfile();
+  const flags = options.rust
+    ? ['--user-data-dir', profile, '--shared-data-dir', join(profile, 'shared'), ...(options.locale ? ['--locale', options.locale] : [])]
+    : ['--no-cached-data', ...(options.noSandbox ? ['--no-sandbox'] : []), '--skip-welcome', '--skip-release-notes', ...(options.locale ? [`--locale=${options.locale}`] : []), `--user-data-dir=${profile}`];
+  return [...(options.args ?? []), backgroundRoot(options), '--new-window', '--background-window', ...flags,
     '--disable-workspace-trust', '--disable-extension=arara.arara-orchestra', '--disable-extension=arara.arara-bot',
     `--extensionEnvironment=${JSON.stringify(environment)}`,
-    `--user-data-dir=${options.profile ?? backgroundProfile()}`,
     ...(options.extension ? [`--extensionDevelopmentPath=${options.extension}`] : []),
   ];
 }
@@ -47,14 +49,15 @@ export function backgroundRuntime(directory: string, installed?: string, noSandb
   const shared = { noSandbox, locale, profile, sessionFile, root: process.env.ARARA_VIBES_ROOT, hosts: process.env.ARARA_VIBES_HOSTS };
   if (process.env.ARARA_CODE_EXECUTABLE) return { ...shared, executable: process.env.ARARA_CODE_EXECUTABLE, args: process.env.ARARA_CODE_ARGS ? JSON.parse(process.env.ARARA_CODE_ARGS) as string[] : undefined, development: process.env.ARARA_CODE_DEVELOPMENT === '1' };
   const workspace = resolve(directory, '../..');
-  const source = join(workspace, 'arara-code/.work/vscodium/vscode');
-  const electron = join(source, '.build/electron', process.platform === 'darwin' ? 'Arara Code.app/Contents/MacOS/Arara Code' : process.platform === 'win32' ? 'Arara Code.exe' : 'arara-code');
-  if (existsSync(electron) && existsSync(join(workspace, 'arara-ai/dist/extension.js'))) {
-    return { ...shared, executable: electron, args: [source], extension: process.env.ARARA_AI_EXTENSION_PATH ?? join(workspace, 'arara-ai'), development: true };
+  const target = join(workspace, rustProduct, '.work/rscode/native/target');
+  const binary = process.platform === 'win32' ? 'rscode.exe' : 'rscode';
+  const executable = process.env.ARARA_RS_BINARY || ['debug', 'release'].map(mode => join(target, mode, binary)).find(file => existsSync(file));
+  const extension = process.env.ARARA_AI_EXTENSION_PATH ?? join(workspace, 'arara-ai');
+  if (executable && existsSync(join(extension, 'dist/extension.js'))) {
+    return { ...shared, executable, extension, rust: true, development: true };
   }
-  if (!installed) return;
-  const executable = installedBackgroundExecutable(installed);
-  return executable ? { ...shared, executable } : undefined;
+  const packaged = installed && installedBackgroundExecutable(installed);
+  return packaged ? { ...shared, executable: packaged, rust: true } : undefined;
 }
 export async function prepareBackgroundRuntime(options: BackgroundOptions, destination = join(homedir(), '.arara/vibes/runtime/production/arara-ai'), provider = options.extension ? resolve(options.extension, '../arara-code/scripts/apply-environment.cjs') : ''): Promise<BackgroundOptions> {
   if (!options.development || !options.extension || process.env.ARARA_AI_EXTENSION_PATH) return options;
@@ -62,14 +65,14 @@ export async function prepareBackgroundRuntime(options: BackgroundOptions, desti
 }
 export function installedBackgroundExecutable(installed: string, platform = process.platform): string | undefined {
   const installation = codeInstallation(installed, platform);
-  if (!installation || installation.product.companionHostVersion !== 1) return;
-  const { location, product, appRoot } = installation;
-  if (platform === 'darwin') return join(location, 'Contents/MacOS/Arara Code');
-  if (platform === 'win32') return location;
-  if (product.applicationName && /^[\w.-]+$/.test(product.applicationName)) {
-    const binary = resolve(appRoot, '../..', product.applicationName);
-    if (existsSync(binary)) return binary;
-  }
+  if (installation?.product.companionHostVersion !== 1 || installation.product.applicationName !== rustProduct) return;
+  const { location, appRoot } = installation;
+  const binary = platform === 'win32' ? location : platform === 'darwin' ? join(location, 'Contents/MacOS/rscode') : resolve(appRoot, '../..', rustProduct);
+  const toolkit = join(appRoot, 'extensions/arara.arara-ai');
+  const files = [binary, resolve(binary, '..', platform === 'win32' ? 'bun.exe' : 'bun'), join(toolkit, 'package.json'), join(toolkit, 'dist/extension.js')];
+  try {
+    if (files.every(file => statSync(file).isFile())) return binary;
+  } catch { return; }
 }
 
 export class BackgroundHost {
@@ -82,7 +85,7 @@ export class BackgroundHost {
     if (this.starting) return this.starting;
     if (this.child && this.child.exitCode === null && this.child.signalCode === null) return Promise.resolve();
     this.starting = new Promise<void>((resolve, reject) => {
-      const env = codeEnvironment(process.env, this.options.development, true);
+      const env = codeEnvironment(process.env, !this.options.rust && this.options.development, true);
       mkdirSync(backgroundRoot(this.options), { recursive: true, mode: 0o700 });
       const child = spawn(this.options.executable, backgroundArguments(this.options), { env, detached: true, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
       const output = createInterface({ input: child.stdout! });
@@ -102,7 +105,7 @@ export class BackgroundHost {
   private openEditor(): Promise<void> {
     if (this.opening) return this.opening;
     this.opening = new Promise<void>((resolve, reject) => {
-      const env = codeEnvironment(process.env, this.options.development);
+      const env = codeEnvironment(process.env, !this.options.rust && this.options.development);
       const child = spawn(this.options.editorExecutable ?? this.options.executable, [...(this.options.editorArgs ?? this.options.args ?? []), '--new-window', ...(this.options.noSandbox ? ['--no-sandbox'] : [])], { env, detached: true, stdio: 'ignore' });
       child.once('error', reject);
       child.once('spawn', () => { child.unref(); resolve(); });
