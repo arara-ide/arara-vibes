@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import { updateCode, waitForHostExit } from './codeUpdate';
+import { updateCode } from './codeUpdate';
 
 function harness() {
   const state = { version: '1.135.07400', clock: 0 };
@@ -36,18 +36,4 @@ it('respects application shutdown while the system installer is pending', async 
   const h = harness(); h.actions.wait.mockImplementation(async () => h.controller.abort());
   await expect(updateCode('1.135.07430', h.actions)).rejects.toThrow('cancelled');
   expect(h.actions.resume).not.toHaveBeenCalled();
-});
-
-it('waits for the last Bun worker after the Rust host exits', async () => {
-  const pids = vi.fn(async (): Promise<number[]> => []).mockResolvedValueOnce([45]);
-  const wait = vi.fn(async () => {});
-  expect(await waitForHostExit(pids, new AbortController().signal, wait)).toBe(true);
-  expect(wait).toHaveBeenCalledOnce();
-});
-
-it('stops waiting without replacing a running application or ignoring cancellation', async () => {
-  const pids = async () => [45];
-  const wait = async () => {};
-  expect(await waitForHostExit(pids, new AbortController().signal, wait)).toBe(false);
-  await expect(waitForHostExit(pids, AbortSignal.abort(), wait)).rejects.toThrow();
 });

@@ -85,77 +85,24 @@ it('prepares production defaults when login starts Electron without npm start', 
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
-it('launches the Rust host with its own data, locale and original toolkit even when Electron is available', async () => {
-  const { join } = await import('node:path');
-  const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import('node:fs');
-  const { tmpdir } = await import('node:os');
-  const root = mkdtempSync(join(tmpdir(), 'vibes-rust-'));
-  const dist = join(root, 'arara-vibes/dist');
-  const binary = process.platform === 'win32' ? 'rscode.exe' : 'rscode';
-  const target = join(root, 'arara-code-rs/.work/rscode/native/target');
-  const extension = join(root, 'arara-ai');
-  const profile = join(root, 'isolated profile');
-  for (const key of ['ARARA_CODE_EXECUTABLE', 'ARARA_RS_BINARY', 'ARARA_AI_EXTENSION_PATH']) vi.stubEnv(key, undefined);
-  vi.stubEnv('ARARA_VIBES_PROFILE', profile);
-  vi.stubEnv('VSCODE_PORTABLE', root);
-  try {
-    mkdirSync(join(extension, 'dist'), { recursive: true });
-    writeFileSync(join(extension, 'dist/extension.js'), '');
-    const old = join(root, 'arara-code/.work/vscodium/vscode/.build/electron');
-    mkdirSync(join(old, 'Arara Code.app/Contents/MacOS'), { recursive: true });
-    for (const file of ['Arara Code.app/Contents/MacOS/Arara Code', 'Arara Code.exe', 'arara-code']) writeFileSync(join(old, file), '');
-    expect(backgroundRuntime(dist, '')).toBeUndefined();
-    for (const mode of ['release', 'debug']) {
-      mkdirSync(join(target, mode), { recursive: true });
-      const executable = join(target, mode, binary);
-      writeFileSync(executable, '');
-      const runtime = backgroundRuntime(dist, '', true, 'es-MX')!;
-      expect(runtime).toMatchObject({ rust: true, executable, extension, development: true });
-      const args = backgroundArguments(runtime);
-      expect(args.slice(args.indexOf('--user-data-dir'), args.indexOf('--user-data-dir') + 6)).toEqual(['--user-data-dir', profile, '--shared-data-dir', join(profile, 'shared'), '--locale', 'es-MX']);
-      expect(args).toContain('--background-window');
-      expect(args).toContain('--extensionDevelopmentPath=' + extension);
-      expect(args).not.toContain('--no-sandbox');
-      expect(args).not.toContain('--no-cached-data');
-    }
-  } finally { rmSync(root, { recursive: true, force: true }); }
-});
-
-async function addToolkit(appRoot: string, binaryDirectory: string) {
-  const { mkdirSync, writeFileSync } = await import('node:fs');
-  const { join } = await import('node:path');
-  const extension = join(appRoot, 'extensions/arara.arara-ai');
-  mkdirSync(join(extension, 'dist'), { recursive: true });
-  writeFileSync(join(extension, 'package.json'), '{}');
-  writeFileSync(join(extension, 'dist/extension.js'), '');
-  for (const file of ['bun', 'bun.exe']) writeFileSync(join(binaryDirectory, file), '');
-}
-
 it('always isolates the host profile, including installed apps and explicit executables', async () => {
   const { mkdtempSync, mkdirSync, writeFileSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
   const root = mkdtempSync(join(tmpdir(), 'vibes-runtime-'));
-  const app = join(root, 'Arara Code RS.app');
+  const app = join(root, 'Arara Code.app');
   const product = process.platform === 'darwin' ? join(app, 'Contents/Resources/app') : join(root, 'resources/app');
   mkdirSync(product, { recursive: true });
-  writeFileSync(join(product, 'product.json'), JSON.stringify({ companionHostVersion: 1, applicationName: 'arara-code-rs' }));
-  if (process.platform === 'darwin') {
-    mkdirSync(join(app, 'Contents/MacOS'));
-    writeFileSync(join(app, 'Contents/MacOS/rscode'), '');
-  }
-  if (process.platform === 'linux') writeFileSync(join(root, 'arara-code-rs'), '');
+  writeFileSync(join(product, 'product.json'), JSON.stringify({ companionHostVersion: 1, applicationName: 'arara-code' }));
+  if (process.platform === 'linux') writeFileSync(join(root, 'arara-code'), '');
   if (process.platform !== 'darwin') writeFileSync(app, '');
-  expect(installedBackgroundExecutable(app)).toBeUndefined();
-  await addToolkit(product, process.platform === 'darwin' ? join(app, 'Contents/MacOS') : root);
   vi.stubEnv('ARARA_CODE_EXECUTABLE', '');
   vi.stubEnv('ARARA_VIBES_PROFILE', '');
   delete process.env.ARARA_VIBES_PROFILE;
   const options = backgroundRuntime(join(root, 'dist'), app, false, 'es');
   expect(options?.profile).toMatch(/vibes[/\\]profile$/);
   expect(options?.sessionFile).toBe(codeSessionFile());
-  expect(options?.rust).toBe(true);
-  expect(backgroundArguments(options!)).toEqual(expect.arrayContaining(['--user-data-dir', options!.profile]));
+  expect(backgroundArguments(options!)).toContain(`--user-data-dir=${options!.profile}`);
   expect(backgroundArguments({ executable: '/app' })).toContain(`--user-data-dir=${options!.profile}`);
   vi.stubEnv('ARARA_CODE_EXECUTABLE', '/explicit');
   vi.stubEnv('ARARA_VIBES_PROFILE', join(root, 'isolated'));
@@ -185,8 +132,7 @@ it('starts once and stops only its own process, without trusting an old PID file
   const host = new BackgroundHost({ executable: process.execPath, args: [fixture], profile: root, root: join(root, 'workspace') });
   try {
     await Promise.all([host.start(), host.start()]);
-    await vi.waitFor(() => expect(existsSync(ready)).toBe(true));
-    const first = JSON.parse(readFileSync(ready, 'utf8'));
+    const first = await vi.waitFor(() => { expect(existsSync(ready)).toBe(true); return JSON.parse(readFileSync(ready, 'utf8')); });
     expect(first.portable).toBeUndefined(); expect(first.hook).toBeUndefined();
     await host.start();
     expect(JSON.parse(readFileSync(ready, 'utf8')).pid).toBe(first.pid);
@@ -213,19 +159,14 @@ it('owns the native Linux process instead of a CLI launcher, and validates every
   const { join } = await import('node:path');
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'vibes-native-')));
   mkdirSync(join(root, 'bin')); mkdirSync(join(root, 'resources/app'), { recursive: true });
-  const launcher = join(root, 'bin/arara-code-rs');
-  const native = join(root, 'arara-code-rs');
+  const launcher = join(root, 'bin/arara-code');
+  const native = join(root, 'arara-code');
   writeFileSync(launcher, ''); writeFileSync(native, '');
   const product = join(root, 'resources/app/product.json');
-  writeFileSync(product, JSON.stringify({ companionHostVersion: 1, applicationName: 'arara-code-rs' }));
-  expect(installedBackgroundExecutable(launcher, 'linux')).toBeUndefined();
-  await addToolkit(join(root, 'resources/app'), root);
+  writeFileSync(product, JSON.stringify({ companionHostVersion: 1, applicationName: 'arara-code' }));
   expect(installedBackgroundExecutable(launcher, 'linux')).toBe(native);
   expect(installedBackgroundExecutable(native, 'win32')).toBe(native);
-  writeFileSync(product, JSON.stringify({ companionHostVersion: 1, applicationName: 'arara-code' }));
-  expect(installedBackgroundExecutable(launcher, 'linux')).toBeUndefined();
-  expect(installedBackgroundExecutable(native, 'win32')).toBeUndefined();
-  writeFileSync(product, JSON.stringify({ companionHostVersion: 0, applicationName: 'arara-code-rs' }));
+  writeFileSync(product, JSON.stringify({ companionHostVersion: 0, applicationName: 'arara-code' }));
   expect(installedBackgroundExecutable(launcher, 'linux')).toBeUndefined();
   writeFileSync(product, JSON.stringify({ companionHostVersion: 1, applicationName: '../other' }));
   expect(installedBackgroundExecutable(launcher, 'linux')).toBeUndefined();

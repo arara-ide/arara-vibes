@@ -1,4 +1,3 @@
-import { setTimeout as wait } from 'node:timers/promises';
 import { isCurrentVersion } from './update';
 
 interface CodeUpdateActions {
@@ -25,13 +24,4 @@ export async function updateCode(version: string, actions: CodeUpdateActions) {
     }
     throw new Error('Update cancelled');
   } finally { if ((resume || installed) && !actions.signal.aborted) await actions.resume(); }
-}
-
-export async function waitForHostExit(pids: () => Promise<number[]>, signal: AbortSignal, pause: () => Promise<void> = () => wait(100, undefined, { signal })) {
-  for (let attempt = 0; attempt < 50; attempt++) {
-    signal.throwIfAborted();
-    if (!(await pids()).length) return true;
-    await pause();
-  }
-  return false;
 }

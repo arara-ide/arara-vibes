@@ -9,7 +9,7 @@ const messages = {
   REQUEST_TOO_LARGE: 'The request is too large.',
   DOCUMENT_LIMIT: 'Too many tabs are loaded. Restart Arara Vibes and try again.',
   HOST_START_FAILED: 'Arara did not start',
-  CODE_REQUIRED: 'Install or update Arara Code RS to start the chat.',
+  CODE_REQUIRED: 'Open Updates to install or update Arara Code and start the chat.',
   HOST_UNAVAILABLE: 'Could not connect to Arara Code. Try again.',
   HOST_DISCONNECTED: 'The connection to Arara Code was lost. Try again.',
   HOST_MESSAGE_REJECTED: 'Arara Code could not complete the action. Try again.',
