@@ -9,20 +9,6 @@ const execute = promisify(execFile);
 export const BACKGROUND_BUNDLE_ID = 'br.app.code.arara.vibes.host';
 export const EMBEDDED_DESKTOP = 'Contents/Helpers/Arara Desktop.app';
 
-async function macProcesses(field: 'comm' | 'command') {
-  const { stdout } = await execute('/bin/ps', ['-ww', '-axo', `pid=,ppid=,${field}=`], { timeout: 5000, maxBuffer: 8 * 1024 * 1024 });
-  return new Map(stdout.split('\n').flatMap(line => {
-    const entry = /^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(line);
-    return entry ? [[Number(entry[1]), { parent: Number(entry[2]), command: entry[3] }] as const] : [];
-  }));
-}
-
-export async function openRustEditors(bundle: string, host?: number) {
-  const executable = join(bundle, 'Contents/MacOS/rscode');
-  const processes = await macProcesses('comm');
-  return [...processes].filter(([pid, entry]) => pid !== host && entry.command === executable).map(([pid]) => pid);
-}
-
 export async function pruneMacBackgroundRuntime(options: BackgroundOptions, cache: string, connectedPid: number, platform = process.platform): Promise<boolean> {
   if (platform !== 'darwin') return true;
   const directory = await realpath(cache);
@@ -30,7 +16,11 @@ export async function pruneMacBackgroundRuntime(options: BackgroundOptions, cach
   if (!active.startsWith(directory + sep)) return false;
   const profile = options.profile ?? backgroundProfile();
   const entries = await readdir(directory, { withFileTypes: true });
-  const processes = await macProcesses('command');
+  const { stdout } = await execute('/bin/ps', ['-ww', '-axo', 'pid=,ppid=,command='], { timeout: 5000, maxBuffer: 8 * 1024 * 1024 });
+  const processes = new Map(stdout.split('\n').flatMap(line => {
+    const entry = /^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(line);
+    return entry ? [[Number(entry[1]), { parent: Number(entry[2]), command: entry[3] }] as const] : [];
+  }));
   const runsFrom = (command: string, identity: string) => [directory, resolve(cache)].some(root => command.startsWith(join(root, identity) + sep));
   const connected = processes.get(connectedPid);
   if (!connected || !runsFrom(connected.command, basename(active))) return false;

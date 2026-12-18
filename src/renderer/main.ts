@@ -178,9 +178,7 @@ let startedAt = 0;
 let onboarded = false;
 const recoveryDetails = document.createElement('p');
 recoveryDetails.id = 'recovery-details';
-let waitingForCode = false;
 function recover(error?: ActionError) {
-  waitingForCode = error?.code === 'CODE_REQUIRED';
   reset(); feedback(); loadingIndicator.dispose();
   const splash = element('loading');
   delete splash.dataset.splashOnly; splash.dataset.off = 'true';
@@ -500,23 +498,10 @@ function showHistory(items: { id: string; title: string; surface: string; hasMes
   element('history-new').focus();
 }
 function receive(event: Record<string, unknown>) {
-  if (event.type === 'hostStarted' && !connected) {
-    waitingForCode = false;
-    element('recover').hidden = true;
-    startedAt = Date.now();
-    hostRequested = true;
-    busy(true);
-    void discover().catch(fail);
-    return;
-  }
   if (event.type === 'openUpdates') { openUpdates(); return; }
   if (event.type === 'shell' && typeof event.locale === 'string' && !activeHost) localize(event.locale);
   if ((event.type === 'shell' || event.type === 'updates') && event.updates) {
     updatesState = event.updates as UpdatesState;
-    if (waitingForCode && !updatesState.busy && updatesState.products.some(item => item.product === 'arara-code' && item.compatible)) {
-      if (updatesCurrent(updatesState)) closeUpdates();
-      void retryHost().catch(fail);
-    }
     if (closeAfterUpdateCheck && !updatesState.busy) {
       closeAfterUpdateCheck = false;
       if (updatesCurrent(updatesState)) closeUpdates();
@@ -654,14 +639,12 @@ bind('expand', async () => {
   finally { delete body.dataset.resizing; }
 });
 bind('hide', () => action('hide'));
-async function retryHost() {
-  waitingForCode = false;
+bind('retry', async () => {
   element('recover').hidden = true;
   if (!discovering) hostRequested = false;
   connected = false; activeHost = undefined; busy(true);
   await discover();
-}
-bind('retry', retryHost);
+});
 bind('sign-in-copy', async () => { await action('copySignInLink'); feedback(t('Sign-in link copied. Paste it in your browser.')); });
 let updatesState: UpdatesState = { products: [], busy: false };
 let updatesDismissed = false;

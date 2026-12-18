@@ -17,7 +17,7 @@ vi.mock('node:child_process', async () => ({ execFile: (executable: string, args
   done!(state.failure && executable.endsWith('codesign') ? new Error('Signing failed') : null, '');
 } }));
 
-import { openRustEditors, BACKGROUND_BUNDLE_ID, EMBEDDED_DESKTOP, prepareMacBackgroundRuntime, pruneMacBackgroundRuntime } from './macBackground';
+import { BACKGROUND_BUNDLE_ID, EMBEDDED_DESKTOP, prepareMacBackgroundRuntime, pruneMacBackgroundRuntime } from './macBackground';
 afterEach(() => { state.calls.length = 0; state.failure = false; state.cloneFailure = false; state.processes = ''; });
 
 async function fixture() {
@@ -127,12 +127,4 @@ it('prunes old signed copies only after the replacement connects and protects an
     expect(await readdir(f.cache)).toEqual([resolve(active.executable, '../../../..').split('/').at(-1)]);
     expect(await readdir(profile)).toEqual(['User']);
   } finally { await rm(f.root, { recursive: true, force: true }); }
-});
-
-it('separates visible RS editors from Bun workers and the hidden host during updates', async () => {
-  const bundle = '/tmp/Applications/Arara Code RS.app';
-  const bin = bundle + '/Contents/MacOS/';
-  state.processes = [`101 1 ${bin}rscode`, `102 101 ${bin}bun`, `103 1 ${bin}rscode`, `104 103 ${bin}bun`, '105 1 /elsewhere/rscode'].join('\n');
-  expect(await openRustEditors(bundle, 101)).toEqual([103]);
-  expect(await openRustEditors(bundle)).toEqual([101, 103]);
 });

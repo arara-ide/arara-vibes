@@ -9,11 +9,11 @@ import { setLocale, t } from '../i18n';
 import { Updates, UpdateFailure, type UpdateProduct } from './updates';
 import { macBlockedPrompt, macUpdatePrompt } from './macUpdatePrompt';
 import { showNativePrompt } from './nativePrompt';
-import { updateCode, waitForHostExit } from './codeUpdate';
-import { codeInstallation, companionProduct, rustProduct, windowsRustCode } from '../host/installation';
-import { BackgroundHost, backgroundRuntime, installedBackgroundExecutable, prepareBackgroundRuntime } from '../host/background';
-import { openRustEditors, prepareMacBackgroundRuntime, pruneMacBackgroundRuntime } from '../host/macBackground';
-import { isCurrentVersion, updateCheckInterval, debInstallCommand, installPreparedUpdate } from './update';
+import { updateCode } from './codeUpdate';
+import { codeInstallation } from '../host/installation';
+import { BackgroundHost, backgroundRuntime, prepareBackgroundRuntime } from '../host/background';
+import { prepareMacBackgroundRuntime, pruneMacBackgroundRuntime } from '../host/macBackground';
+import { updateCheckInterval, debInstallCommand, installPreparedUpdate } from './update';
 import { defaultShortcut, loadPreferences, normalizePreferences, resolveLanguage, savePreferences, loginCommand, setMacAutostart, setLinuxAutostart, type Preferences } from './preferences';
 import { APP_ICON, TRAY_ASSETS } from './tray';
 import { compactWindowBounds, expandedWindowBounds, fitWindowBounds, rememberWindowBounds, RESIZE_SETTLE_MS, WINDOW_SIZE, type WindowPlacement } from './windowPlacement';
@@ -123,10 +123,11 @@ let runtimeCleanup: { host: BackgroundHost; run(pid: number): Promise<boolean>; 
 async function openCodePids() {
   const bundle = process.platform === 'darwin' ? installation()?.location : undefined;
   if (!bundle) return [];
-  return openRustEditors(bundle, background?.pid);
+  const host = background?.pid;
+  return (await runtime.macAppPids(bundle)).filter(pid => pid !== host);
 }
 async function installMac(file: string, product: UpdateProduct, options: { appRoot?: string; waitPid?: number; open?: boolean }) {
-  try { await runtime.installMacDmg(file, companionProduct(product), options); }
+  try { await runtime.installMacDmg(file, product, options); }
   catch (error) {
     if ((error as { code?: unknown }).code !== runtime.MAC_GATEKEEPER_REJECTED) throw error;
     if (!await showNativePrompt(live(), macBlockedPrompt(product))) throw new UpdateFailure('gatekeeper');
@@ -138,11 +139,9 @@ async function installMac(file: string, product: UpdateProduct, options: { appRo
 async function installMacCode(file: string, appRoot?: string) {
   const open = await openCodePids();
   if (open.length > 1) throw new UpdateFailure('open');
-  const bundle = installation()?.location;
-  if (bundle && !open.length && !await waitForHostExit(() => runtime.macAppPids(bundle), abort.signal)) throw new UpdateFailure('open');
   await installMac(file, 'arara-code', open.length ? { appRoot, waitPid: open[0] } : { appRoot, open: false });
 }
-const installedCode = () => process.platform === 'win32' ? windowsRustCode() : runtime.installedCompanion(rustProduct);
+const installedCode = () => runtime.installedCompanion('arara-code');
 const installation = () => codeInstallation(installedCode());
 const updateOptions = (product: UpdateProduct) => ({ signal: abort.signal, arch: app.runningUnderARM64Translation ? 'arm64' : process.arch, format: product === 'arara-code' ? installation()?.format : process.platform === 'linux' && !process.env.APPIMAGE ? 'deb' : undefined });
 async function installCodeUpdate(file: string, version: string) {
@@ -161,27 +160,19 @@ async function installCodeUpdate(file: string, version: string) {
         if (process.platform === 'darwin') await installMacCode(file, previous?.appRoot);
         else { const error = await shell.openPath(file); if (error) throw new Error(error); }
       },
-      currentVersion: () => {
-        const installed = installation();
-        if (installed && isCurrentVersion(version, installed.product.version) && !installedBackgroundExecutable(installed.location)) throw new UpdateFailure('incompatible');
-        return installed?.product.version;
-      },
-      resume: async () => {
-        codeUpdating = false;
-        await run('startHost');
-        server?.emit({ type: 'hostStarted' });
-      },
+      currentVersion: () => installation()?.product.version,
+      resume: async () => { codeUpdating = false; await run('startHost'); },
       signal: abort.signal, now: Date.now, wait: () => new Promise(resolve => setTimeout(resolve, 1000)),
     });
   } finally { codeUpdating = false; }
 }
 function createUpdates() {
   const updatesDirectory = join(app.getPath('userData'), 'updates');
-  const updatesRoot = (product: UpdateProduct) => join(updatesDirectory, companionProduct(product));
+  const updatesRoot = (product: UpdateProduct) => join(updatesDirectory, product);
   const prune = async (product: UpdateProduct, version?: string) => {
     if (process.platform !== 'darwin' || !version) return;
     for (const root of [updatesRoot(product), updatesDirectory]) {
-      await runtime.pruneInstalledMacCompanion(companionProduct(product), version, root).catch(error => console.warn('[Vibes] Installer cache cleanup failed:', error));
+      await runtime.pruneInstalledMacCompanion(product, version, root).catch(error => console.warn('[Vibes] Installer cache cleanup failed:', error));
     }
   };
   return new Updates({
@@ -193,15 +184,14 @@ function createUpdates() {
       const options = backgroundRuntime(__dirname, installedCode());
       const current = installation();
       if (options?.development) return { development: true };
-      if (process.platform === 'win32') return { version: current?.product.version, compatible: !!options, manual: true };
       if (installedCode() && !current) throw new Error('Installed application metadata unavailable');
       await prune(product, current?.product.version);
-      return { version: current?.product.version, compatible: !!options };
+      return { version: current?.product.version, store: process.platform === 'win32' };
     },
     openStore: product => shell.openExternal(runtime.storeUri(product)),
     confirm: process.platform === 'darwin' ? async plan => showNativePrompt(live(), macUpdatePrompt(plan, plan.some(item => item.product === 'arara-code') && (await openCodePids()).length > 0)) : undefined,
-    latest: product => runtime.latestCompanion(companionProduct(product), updateOptions(product)),
-    download: (product, version) => runtime.prepareCompanion(companionProduct(product), { ...updateOptions(product), version, root: join(updatesRoot(product), version) }),
+    latest: product => runtime.latestCompanion(product, updateOptions(product)),
+    download: (product, version) => runtime.prepareCompanion(product, { ...updateOptions(product), version, root: join(updatesRoot(product), version) }),
     install: async (product, file, version) => {
       if (product === 'arara-code') return installCodeUpdate(file, version);
       return installPreparedUpdate(file, { platform: process.platform, appRoot: process.execPath, pid: process.pid, appImage: process.env.APPIMAGE, installAppImage: (...args) => runtime.installAppImage(...args), installMacDmg: (file, product, options) => installMac(file, product as UpdateProduct, options), openPath: file => shell.openPath(file), quit: () => app.quit() });
@@ -251,19 +241,19 @@ async function run(action: string) {
       if (codeUpdating || abort.signal.aborted) return;
       if (background) { await server?.shutdown(); await background.stop(); }
       if (!background) {
-        const options = backgroundRuntime(__dirname, installedCode(), app.commandLine.hasSwitch('no-sandbox'), resolveLanguage(preferences.language, app.getLocale()));
-        if (!options && process.env.ARARA_DISABLE_COMPANION_DOWNLOAD !== '1' && process.platform !== 'win32') {
+        const options = backgroundRuntime(__dirname, runtime.installedCompanion('arara-code'), app.commandLine.hasSwitch('no-sandbox'), resolveLanguage(preferences.language, app.getLocale()));
+        if (!options && process.env.ARARA_DISABLE_COMPANION_DOWNLOAD !== '1') {
           server?.emit({ type: 'openUpdates' });
           void updates.check();
         }
         if (!options) throw new ShellError('CODE_REQUIRED');
         const prepared = await prepareBackgroundRuntime(options);
         const cache = join(app.getPath('userData'), 'runtime/mac-host');
-        const isolated = prepared.rust ? prepared : await prepareMacBackgroundRuntime(prepared, cache);
+        const isolated = await prepareMacBackgroundRuntime(prepared, cache);
         if (integration) process.stdout.write(`Background runtime prepared: ${isolated.executable}\n`);
         if (abort.signal.aborted || codeUpdating) return;
         background = new BackgroundHost(isolated, integration ? output => process.stdout.write(output) : undefined);
-        runtimeCleanup = isolated.rust ? undefined : { host: background, run: pid => pruneMacBackgroundRuntime(isolated, cache, pid) };
+        runtimeCleanup = { host: background, run: pid => pruneMacBackgroundRuntime(isolated, cache, pid) };
       }
       if (!abort.signal.aborted && !codeUpdating) await background.start();
       if ((quitting || abort.signal.aborted) && background) { await background.stop().catch(() => undefined); background = undefined; }

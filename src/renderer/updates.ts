@@ -20,11 +20,10 @@ export function updateStatus(item: ProductUpdate): string {
     case 'development': return t('Development version');
     case 'error':
       if (item.store && item.error === 'install') return t('Could not open Microsoft Store. Open its Library to update the app.');
-      if (item.error === 'incompatible') return t('Install a compatible version of Arara Code RS to start the chat.');
-      if (item.error === 'migration') return t('Close Arara Code RS and uninstall the old UserSetup installation while keeping your data. Then try the update again.');
+      if (item.error === 'migration') return t('Close Arara Code and uninstall the old UserSetup installation while keeping your data. Then try the update again.');
       if (item.error === 'gatekeeper') return t('macOS blocked automatic installation. Drag the app from the opened installer to Applications and choose Replace.');
-      if (item.error === 'open') return t('Quit every open Arara Code RS window and try the update again.');
-      return t(item.error === 'check' ? 'Could not check for updates. Try again.' : 'Could not install the update. Close Arara Code RS if it is open and try again.');
+      if (item.error === 'open') return t('Quit every open Arara Code window and try the update again.');
+      return t(item.error === 'check' ? 'Could not check for updates. Try again.' : 'Could not install the update. Close Arara Code if it is open and try again.');
   }
 }
 
@@ -49,7 +48,7 @@ export function renderUpdates(container: HTMLElement, state: UpdatesState, insta
   container.replaceChildren(...state.products.map(item => {
     const row = document.createElement('section'); row.className = 'update-product'; row.dataset.product = item.product;
     const description = document.createElement('div');
-    const title = document.createElement('h2'); title.textContent = item.product === 'arara-code' ? 'Arara Code RS' : 'Arara Vibes';
+    const title = document.createElement('h2'); title.textContent = item.product === 'arara-code' ? 'Arara Code' : 'Arara Vibes';
     const current = document.createElement('p'); current.textContent = item.current ? t('Installed: {0}', item.current) : t('Version unavailable');
     const status = document.createElement('p'); status.className = 'update-status'; status.textContent = updateStatus(item); status.setAttribute('role', 'status');
     description.append(title, current, status);

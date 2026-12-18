@@ -4,7 +4,6 @@ import { updateStatus, updatesCurrent } from './updates';
 
 it.each(['en', 'pt', 'es'])('localizes every update status and distinguishes failures in %s', locale => {
   setLocale(locale);
-  expect(updateStatus({ product: 'arara-code', status: 'error', error: 'incompatible' })).toBe(t('Install a compatible version of Arara Code RS to start the chat.'));
   const statuses = ['checking', 'current', 'available', 'store', 'downloading', 'ready', 'installing', 'restarting', 'development', 'error'] as const;
   for (const status of statuses) expect(updateStatus({ product: 'arara-code', status, latest: '1.135.07430' })).not.toBe(status);
   expect(updateStatus({ product: 'arara-code', status: 'available', latest: '1.135.07430' })).toContain('1.135.07430');
