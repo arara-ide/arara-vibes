@@ -132,8 +132,7 @@ it('starts once and stops only its own process, without trusting an old PID file
   const host = new BackgroundHost({ executable: process.execPath, args: [fixture], profile: root, root: join(root, 'workspace') });
   try {
     await Promise.all([host.start(), host.start()]);
-    await vi.waitFor(() => expect(existsSync(ready)).toBe(true));
-    const first = JSON.parse(readFileSync(ready, 'utf8'));
+    const first = await vi.waitFor(() => { expect(existsSync(ready)).toBe(true); return JSON.parse(readFileSync(ready, 'utf8')); });
     expect(first.portable).toBeUndefined(); expect(first.hook).toBeUndefined();
     await host.start();
     expect(JSON.parse(readFileSync(ready, 'utf8')).pid).toBe(first.pid);

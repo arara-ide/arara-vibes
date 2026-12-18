@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { cp, mkdtemp, mkdir, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 
 const state = vi.hoisted(() => ({ failure: false, cloneFailure: false, processes: '', calls: [] as { executable: string; args: string[] }[] }));
@@ -124,7 +124,7 @@ it('prunes old signed copies only after the replacement connects and protects an
     expect(await readdir(cached)).toEqual([]);
     state.processes = activeProcesses;
     await pruneMacBackgroundRuntime(active, f.cache, 21, 'darwin');
-    expect(await readdir(f.cache)).toEqual([resolve(active.executable, '../../../..').split('/').at(-1)]);
+    expect(await readdir(f.cache)).toEqual([basename(resolve(active.executable, '../../../..'))]);
     expect(await readdir(profile)).toEqual(['User']);
   } finally { await rm(f.root, { recursive: true, force: true }); }
 });
