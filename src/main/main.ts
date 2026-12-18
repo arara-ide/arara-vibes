@@ -1,5 +1,5 @@
 import { registerShellBridge } from './bridge';
-import { app, BrowserWindow, clipboard, globalShortcut, Menu, powerSaveBlocker, Tray, nativeImage, screen, shell } from 'electron';
+import { app, BrowserWindow, clipboard, globalShortcut, Menu, Notification, powerSaveBlocker, Tray, nativeImage, screen, shell } from 'electron';
 import { join, resolve } from 'node:path';
 import { appendFileSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -19,6 +19,7 @@ import { APP_ICON, TRAY_ASSETS } from './tray';
 import { compactWindowBounds, expandedWindowBounds, fitWindowBounds, rememberWindowBounds, RESIZE_SETTLE_MS, WINDOW_SIZE, type WindowPlacement } from './windowPlacement';
 import { loadWindowPlacement, saveWindowPlacement } from './windowPlacementStore';
 import { ShellError } from '../transport';
+import { createQuestionNotices } from './questionNotices';
 
 const smoke = process.argv.includes('--smoke-test');
 const integration = process.argv.includes('--integration-test');
@@ -266,12 +267,22 @@ if (!smoke && !integration && !app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', (_event, argv) => { if (!argv.includes('--hidden')) show(); });
   app.setName('Arara Vibes');
+  if (process.platform === 'win32' && app.isPackaged) app.setAppUserModelId('br.app.code.arara.vibes');
   void app.whenReady().then(async () => {
     preferences = loadPreferences(preferencesFile());
     if (!smoke && !integration && preferences.launchAtLogin) try { applyLaunchAtLogin(true); } catch { preferences.launchAtLogin = false; savePreferences(preferencesFile(), preferences); }
     const locale = resolveLanguage(preferences.language, app.getLocale());
     setLocale(locale);
     updates = createUpdates();
+    const questionNotices = createQuestionNotices(async surface => {
+      const current = live();
+      if (!expanded || !current?.isVisible() || !current.isFocused()) return false;
+      const selected: unknown = await current.webContents.executeJavaScript(
+        `document.querySelector('.browser-tab[data-active="true"]')?.getAttribute('data-surface')`,
+      ).catch(() => undefined);
+      return selected === surface && expanded && !current.isDestroyed() && current.isVisible() && current.isFocused();
+    }, body => Notification.isSupported() ? new Notification({ title: t('Arara Vibes'), body }) : undefined,
+    notice => { void server?.dispatch({ action: 'message', message: { type: 'revealQuestion', ...notice } }); });
     server = await startShell(__dirname, { run, state: () => ({ pinned, expanded, glass, updates: updates.state() }), locale, preferences: updatePreferences, checkUpdates: () => updates.check(), installUpdate: product => updates.update(product), copyText: text => clipboard.writeText(text), shortcutRecording, hostConnected: pid => {
       const cleanup = runtimeCleanup;
       if (!cleanup || cleanup.host !== background || !background.pid || cleanup.running) return;
@@ -282,6 +293,11 @@ else {
     }, hostEvent: event => {
       if (event.type === 'keepAwake') setSleepBlocker(event.enabled === true);
       if (event.type === 'disconnected') setSleepBlocker(false);
+      void questionNotices.receive(event).catch(() => undefined);
+      if (event.type === 'openSurface' && event.foreground === true && typeof event.surface === 'string') {
+        if (!expanded) void server?.dispatch({ action: 'expand' });
+        show();
+      }
     } });
     void watchUpdates();
     const area = screen.getPrimaryDisplay().workArea;
