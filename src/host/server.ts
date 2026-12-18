@@ -31,7 +31,10 @@ export async function startShell(directory: string, actions: ShellActions) {
       else listener.write(`data: ${JSON.stringify(message)}\n\n`);
     }
   };
-  const connection = new HostConnection(message => { actions.hostEvent?.(message); emit(message); });
+  const connection = new HostConnection(message => {
+    actions.hostEvent?.(message);
+    if (message.type !== 'questionNotice') emit(message);
+  });
   const dispatch = async (value: unknown): Promise<ShellReply> => {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return rejected(400, 'INVALID_ACTION');
     const input = value as { action: string; key?: string; id?: string; message?: Record<string, unknown>; html?: string; text?: unknown };
@@ -41,6 +44,7 @@ export async function startShell(directory: string, actions: ShellActions) {
       if (input.action === 'document' && typeof input.html === 'string') { const key = typeof input.key === 'string' ? input.key : 'default'; if (!documents.has(key) && documents.size >= 128) return rejected(429, 'DOCUMENT_LIMIT'); const document = { path: `document-${randomBytes(16).toString('hex')}`, html: input.html }; documents.set(key, document); result = document.path; }
       else if (input.action === 'discover') result = await connection.discover();
       else if (input.action === 'connect' && typeof input.id === 'string') {
+        actions.hostEvent?.({ type: 'hostChanging' });
         const pid = await connection.connect(input.id);
         if (pid !== undefined) actions.hostConnected?.(pid);
       }
