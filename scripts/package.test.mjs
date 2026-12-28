@@ -15,7 +15,7 @@ const codeSource = process.env.ARARA_CODE_SOURCE || resolve(import.meta.dirname,
 test('macOS ships one disk image built by the Arara Code installer layout, named as the updater expects', async () => {
   assert.deepEqual(manifest.build.mac.target, ['zip']);
   assert.equal(manifest.build.artifactName, 'AraraVibes-${os}-${arch}-${version}.${ext}');
-  const workflow = await readFile(new URL('../.github/workflows/build-platform.yml', import.meta.url), 'utf8');
+  const workflow = (await readFile(new URL('../.github/workflows/build-platform.yml', import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
   const steps = ['Package application', 'Create macOS disk image', 'Validate installed macOS disk image', 'Collect packages'].map(step => workflow.indexOf(`name: ${step}\n`));
   assert.ok(steps.every(index => index >= 0));
   assert.deepEqual([...steps].sort((a, b) => a - b), steps);
@@ -30,7 +30,7 @@ test('macOS ships one disk image built by the Arara Code installer layout, named
 });
 
 test('the installed DMG check mounts read-only, validates the shared layout and smoke-tests a copy outside Applications', async () => {
-  const script = await readFile(new URL('./test-macos-dmg.sh', import.meta.url), 'utf8');
+  const script = (await readFile(new URL('./test-macos-dmg.sh', import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
   assert.match(script, /hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "\$MOUNT"/);
   assert.match(script, /python3 "\$SOURCE\/scripts\/macos-dmg\.py" check "\$MOUNT"/);
   assert.match(script, /APP="\$WORK\/Applications\/Arara Vibes\.app"/);
