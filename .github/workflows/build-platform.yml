@@ -53,6 +53,18 @@ jobs:
             windows) npm run package:win ;;
             linux) npm run package:linux ;;
           esac
+      - uses: actions/setup-python@v5
+        if: startsWith(inputs.platform, 'macos')
+        with:
+          python-version: '3.11'
+      - name: Create macOS disk image
+        if: startsWith(inputs.platform, 'macos')
+        run: |
+          python3 -m pip install --only-binary=:all: --require-hashes -r "$ARARA_CODE_SOURCE/scripts/macos-dmg-requirements.txt"
+          bash "$ARARA_CODE_SOURCE/scripts/package-macos-dmg.sh" release release "${{ inputs.version }}" "${{ inputs.arch }}" AraraVibes-mac
+      - name: Validate installed macOS disk image
+        if: startsWith(inputs.platform, 'macos')
+        run: bash scripts/test-macos-dmg.sh "release/AraraVibes-mac-${{ inputs.arch }}-${{ inputs.version }}.dmg"
       - name: Validate installed Linux package
         if: inputs.platform == 'linux'
         shell: bash

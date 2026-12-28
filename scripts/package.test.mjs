@@ -3,13 +3,41 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { mkdtemp, mkdir, writeFile, readFile, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { packageArguments } from './package.mjs';
 
 const require = createRequire(import.meta.url);
 const config = require('./linux-builder.cjs');
 const manifest = require('../package.json');
+const codeSource = process.env.ARARA_CODE_SOURCE || resolve(import.meta.dirname, '../../arara-code');
+
+test('macOS ships one disk image built by the Arara Code installer layout, named as the updater expects', async () => {
+  assert.deepEqual(manifest.build.mac.target, ['zip']);
+  assert.equal(manifest.build.artifactName, 'AraraVibes-${os}-${arch}-${version}.${ext}');
+  const workflow = await readFile(new URL('../.github/workflows/build-platform.yml', import.meta.url), 'utf8');
+  const steps = ['Package application', 'Create macOS disk image', 'Validate installed macOS disk image', 'Collect packages'].map(step => workflow.indexOf(`name: ${step}\n`));
+  assert.ok(steps.every(index => index >= 0));
+  assert.deepEqual([...steps].sort((a, b) => a - b), steps);
+  assert.match(workflow, /--require-hashes -r "\$ARARA_CODE_SOURCE\/scripts\/macos-dmg-requirements\.txt"/);
+  assert.match(workflow, /bash "\$ARARA_CODE_SOURCE\/scripts\/package-macos-dmg\.sh" release release "\$\{\{ inputs\.version \}\}" "\$\{\{ inputs\.arch \}\}" AraraVibes-mac\n/);
+  assert.match(workflow, /bash scripts\/test-macos-dmg\.sh "release\/AraraVibes-mac-\$\{\{ inputs\.arch \}\}-\$\{\{ inputs\.version \}\}\.dmg"/);
+  const { companionAsset } = require(resolve(codeSource, 'extensions/arara-update/src/companion.js'));
+  for (const arch of ['arm64', 'x64']) {
+    const assets = ['zip', 'dmg'].flatMap(ext => ['arm64', 'x64'].map(cpu => ({ name: `AraraVibes-mac-${cpu}-0.1.10123.${ext}` })));
+    assert.equal(companionAsset(assets, 'arara-vibes', 'darwin', arch)?.name, `AraraVibes-mac-${arch}-0.1.10123.dmg`);
+  }
+});
+
+test('the installed DMG check mounts read-only, validates the shared layout and smoke-tests a copy outside Applications', async () => {
+  const script = await readFile(new URL('./test-macos-dmg.sh', import.meta.url), 'utf8');
+  assert.match(script, /hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "\$MOUNT"/);
+  assert.match(script, /python3 "\$SOURCE\/scripts\/macos-dmg\.py" check "\$MOUNT"/);
+  assert.match(script, /APP="\$WORK\/Applications\/Arara Vibes\.app"/);
+  assert.match(script, /WORK="\$\(mktemp -d "\/private\/tmp\//);
+  assert.match(script, /\/bin\/rm -rf "\$WORK"/);
+  assert.doesNotMatch(script, /(^|[\s"'])\/Applications\/Arara Vibes/m);
+});
 
 test('Linux launcher handles spaces, inherited Node mode and portable AppImage flags', { skip: process.platform === 'win32' }, async () => {
   const root = await mkdtemp(join(tmpdir(), 'vibes launcher '));
