@@ -1,4 +1,8 @@
-export interface Surface { id: string; label: string; kind?: string; family?: string; conversationTitle?: string; tab?: boolean; running?: boolean; actions?: string[]; disabledActions?: string[] }
+export interface Surface { id: string; label: string; kind?: string; family?: string; conversationId?: string; conversationTitle?: string; tab?: boolean; running?: boolean; actions?: string[]; disabledActions?: string[] }
+export function conversationRead(surface: Surface | undefined, visible: boolean, ready: boolean) {
+  if (!visible || !ready || surface?.kind !== 'ai' || !surface.conversationId || !surface.actions?.includes('readConversation')) return;
+  return { type: 'action', action: 'readConversation', surface: surface.id, id: surface.conversationId };
+}
 export const tabLabel = (surface: Surface) => surface.label;
 export function initialSurface(surfaces: Surface[], saved: string | null) {
   return surfaces.find(surface => surface.id === saved) ?? surfaces[0];

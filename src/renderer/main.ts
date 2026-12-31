@@ -6,7 +6,7 @@ import { Loading } from './loading';
 import { t, setLocale } from '../i18n';
 import { chatDocument } from './document';
 import type { HostInfo } from '../host/connection';
-import { tabLabel, initialSurface, needsSelection, moveTab, tabAfterClose, tabNavigationIndex, type Surface } from './tabs';
+import { conversationRead, tabLabel, initialSurface, needsSelection, moveTab, tabAfterClose, tabNavigationIndex, type Surface } from './tabs';
 import { insideDragViewport, tabDropDestination, tabDragVelocity, tabDragScroll, type DragPoint } from './tabDrag';
 import { ScreenSwitcher, visibleScreen, type Screen } from './screens';
 import { colorScheme, editorBackground, themeColors } from './theme';
@@ -20,6 +20,7 @@ const autofocus: Partial<Record<Screen, string>> = { recover: 'retry', onboardin
 const screens = new ScreenSwitcher(({ target, shown }) => {
   const root = document.documentElement;
   root.dataset.screenTarget = target; root.dataset.screen = shown ?? '';
+  if (shown === 'chat') queueMicrotask(markConversationRead);
   const focus = shown && autofocus[shown];
   if (focus && !element(shown).contains(document.activeElement)) element(focus).focus();
 }, motionDuration);
@@ -252,6 +253,16 @@ async function discover() {
     else if (Date.now() - startedAt > 45000) recover();
   } finally { discovering = false; }
 }
+function markConversationRead() {
+  const view = views.get(selected);
+  const visible = document.documentElement.dataset.screen === 'chat' && !document.hidden && document.hasFocus();
+  const message = conversationRead(surfaces.find(item => item.id === selected), visible,
+    !!view?.ready && !view.request && !view.frame.hidden && !!view.overlay.hidden);
+  if (message) void send(message).catch(() => {});
+}
+addEventListener('focus', markConversationRead);
+document.addEventListener('visibilitychange', markConversationRead);
+
 function showView(view: View, visible: boolean) {
   view.panel.hidden = view.frame.hidden = !visible;
   view.frame.id = visible ? 'chat' : '';
@@ -265,6 +276,7 @@ function announceTabLoading() {
 function showTabLoading(view: View, loading: boolean) {
   view.panel.setAttribute('aria-busy', String(loading));
   view.overlay.hidden = !loading;
+  if (!loading && view.id === selected) queueMicrotask(markConversationRead);
   view.overlay.toggleAttribute('data-loading', loading);
   view.status.textContent = loading ? t(tabLoadingText) : '';
   if (loading) view.status.dataset.text = tabLoadingText; else delete view.status.dataset.text;
@@ -314,6 +326,7 @@ function activate(id: string) {
   element<HTMLButtonElement>('history').disabled = surface.kind !== 'ai';
   updateConversationActions();
   busy(false); announceTabLoading(); renderTabs();
+  markConversationRead();
   if (closingFocusedView) tabButton(id)?.focus();
 }
 function loadSurface(id: string) {
