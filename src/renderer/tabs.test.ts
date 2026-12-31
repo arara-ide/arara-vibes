@@ -1,5 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { initialSurface, moveTab, needsSelection, tabAfterClose, tabLabel, tabNavigationIndex } from './tabs';
+import { conversationRead, initialSurface, moveTab, needsSelection, tabAfterClose, tabLabel, tabNavigationIndex } from './tabs';
+
+it('acknowledges a completion only on the visible tab after its document loads', () => {
+  const tab = { id: 'codex', label: 'Codex', kind: 'ai', conversationId: 'one', actions: ['readConversation'] };
+  expect(conversationRead(tab, true, true)).toEqual({ type: 'action', action: 'readConversation', surface: 'codex', id: 'one' });
+  expect(conversationRead(tab, true, false)).toBeUndefined();
+  expect(conversationRead(tab, false, true)).toBeUndefined();
+  expect(conversationRead({ ...tab, actions: [] }, true, true)).toBeUndefined();
+  expect(conversationRead({ ...tab, kind: 'settings' }, true, true)).toBeUndefined();
+  expect(conversationRead({ ...tab, conversationId: undefined }, true, true)).toBeUndefined();
+  expect(conversationRead(undefined, true, true)).toBeUndefined();
+});
 
 it('restores the selected tab and labels tabs by platform, never by conversation', () => {
   const entries = [{ id: 'a', label: 'Codex', kind: 'ai' }, { id: 'b', label: 'Claude Code', kind: 'ai', conversationTitle: 'Review the change' }, { id: 'settings', label: 'Settings', kind: 'settings' }];
