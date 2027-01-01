@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { storeOptions } from './package-msix.mjs';
@@ -34,4 +35,14 @@ test('only main publishes to Store after the Windows release using the Code cred
   assert.match(build, /node scripts\/package-msix.mjs/);
   assert.match(build, /test-windows-msix.ps1/);
   assert.match(build, /path: release\/AraraVibes-x64-\$\{\{ inputs.version \}\}.msix/);
+});
+
+test('release numbers keep growing across the year boundary', () => {
+  const workflow = read('../.github/workflows/release.yml');
+  const expression = workflow.match(/patch=\$\(\((.*)\)\)\n/)[1];
+  const at = (year, day, hour) => Number(execFileSync('bash', ['-c', `date() { case "$2" in +%Y) echo ${year};; +%j) echo ${day};; +%H) echo ${hour};; esac; }; echo $((${expression}))`], { encoding: 'utf8' }));
+  assert.equal(at('2026', '365', '22'), 18758);
+  assert.equal(at('2027', '001', '00'), 20000);
+  assert.ok(at('2027', '001', '09') > at('2026', '365', '23'));
+  assert.ok(at('2030', '365', '23') <= 65535);
 });

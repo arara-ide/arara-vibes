@@ -42,7 +42,7 @@ jobs:
       - id: version
         run: |
           base="$(node -p 'require("./package.json").version.split(".").slice(0,2).join(".")')"
-          patch=$(( 10000 + (10#$(date -u +%j) - 1) * 24 + 10#$(date -u +%H) ))
+          patch=$(( (10#$(date -u +%Y) - 2025) * 10000 + (10#$(date -u +%j) - 1) * 24 + 10#$(date -u +%H) ))
           echo "value=${base}.${patch}" >> "$GITHUB_OUTPUT"
 
   linux:
